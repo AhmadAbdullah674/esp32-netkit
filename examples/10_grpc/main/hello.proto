@@ -1,0 +1,19 @@
+// The service this example calls: the "Greeter" of the gRPC quick-start
+// guides, so the hello-world server of any gRPC language answers it. The
+// kit's own server is tools/grpc_server.py (./run.sh 10_grpc grpc-server).
+syntax = "proto3";
+
+package helloworld;
+
+service Greeter {
+  rpc SayHello (HelloRequest) returns (HelloReply);
+}
+
+message HelloRequest {
+  string name = 1;
+}
+
+message HelloReply {
+  string message = 1;
+  uint32 count = 2;     // greetings sent so far (the kit's server only; others leave it 0)
+}

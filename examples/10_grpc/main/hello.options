@@ -1,0 +1,4 @@
+# For nanopb: the longest text each field may hold, including the final 0.
+# With a size, the field is a plain char array in the C structure.
+helloworld.HelloRequest.name     max_size:32
+helloworld.HelloReply.message    max_size:64
