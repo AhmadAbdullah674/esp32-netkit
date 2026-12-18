@@ -1,0 +1,6 @@
+# For nanopb: the largest size of each text, byte and repeated field. With
+# a size, the field is a plain array inside the C structure, and no memory
+# is allocated while encoding or decoding.
+demo.Reading.sensor     max_size:16     # 15 characters and the final 0
+demo.Reading.history    max_count:8
+demo.Reading.id         max_size:6

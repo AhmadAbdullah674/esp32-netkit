@@ -1,0 +1,10 @@
+# For nanopb: the largest size of each text, byte and repeated field.
+kittest.Inner.b             max_size:16
+kittest.Sample.text         max_size:48
+kittest.Sample.data         max_size:32
+kittest.Sample.numbers      max_count:8
+kittest.FailRequest.message max_size:64
+kittest.BlobRequest.data    max_size:2048
+kittest.BlobReply.data      max_size:2048
+kittest.MetaRequest.name    max_size:32
+kittest.MetaReply.value     max_size:64

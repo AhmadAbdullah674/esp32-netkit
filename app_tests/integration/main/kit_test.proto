@@ -1,0 +1,69 @@
+// The service the live gRPC tests call. tools/grpc_server.py on the
+// computer implements it; test_net_grpc_live.c on the board calls it.
+syntax = "proto3";
+
+package kittest;
+
+service Tester {
+  rpc Echo (Sample) returns (Sample);           // the request, sent back
+  rpc Fail (FailRequest) returns (Sample);      // ends with the status asked for
+  rpc Slow (SlowRequest) returns (Sample);      // answers after delay_ms
+  rpc Blob (BlobRequest) returns (BlobReply);   // bytes both ways
+  rpc Meta (MetaRequest) returns (MetaReply);   // a header ("metadata") of the call, sent back
+}
+
+enum Color {
+  RED = 0;
+  GREEN = 1;
+  BLUE = 2;
+}
+
+message Inner {
+  int32 a = 1;
+  string b = 2;
+}
+
+// One field of every kind the kit's examples use.
+message Sample {
+  int32 i32 = 1;
+  sint32 s32 = 2;
+  uint64 u64 = 3;
+  sint64 s64 = 4;
+  bool flag = 5;
+  float f = 6;
+  double d = 7;
+  string text = 8;
+  bytes data = 9;
+  Color color = 10;
+  repeated int32 numbers = 11;
+  Inner inner = 12;
+  fixed32 fx = 13;
+}
+
+message FailRequest {
+  int32 code = 1;       // the gRPC status code to answer with
+  string message = 2;   // and its text
+}
+
+message SlowRequest {
+  uint32 delay_ms = 1;
+}
+
+message BlobRequest {
+  uint32 size = 1;      // how many pattern bytes to send back
+  bytes data = 2;
+}
+
+message BlobReply {
+  bytes data = 1;       // size pattern bytes (byte i is (i*7 + i/256) mod 256)
+  uint32 received = 2;  // length of the request's data
+  uint32 sum = 3;       // sum of its bytes
+}
+
+message MetaRequest {
+  string name = 1;      // which header
+}
+
+message MetaReply {
+  string value = 1;     // its value; "" if the call did not carry it
+}

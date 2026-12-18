@@ -17,11 +17,11 @@ idf_component_register(SRCS "app_tests_main.c" "test_osal.c" "test_storage.c" "t
                             "test_net_web.c" "test_routes.c"
                             "test_net_provision.c"
                             "test_net_http_head.c"
-                            "test_video.c"
+                            "test_video.c" "test_nanopb.c"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_socket
                                      net_time net_tls net_http net_ws net_http_server
                                      net_provision
-                                     h264_ipcm fmp4 frame_src video stream_http
+                                     h264_ipcm fmp4 frame_src video stream_http nanopb
                        EMBED_TXTFILES "${certs}/root_ca.pem" "${certs}/board.pem" "${certs}/board.key"
                        WHOLE_ARCHIVE)
 
@@ -29,3 +29,7 @@ idf_component_register(SRCS "app_tests_main.c" "test_osal.c" "test_storage.c" "t
 # the last CMake run.
 string(TIMESTAMP build_time "%s" UTC)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE KIT_BUILD_TIME=${build_time})
+
+# The message of the protobuf tests, shared with the integration tests:
+# the build turns it into kit_test.pb.c and kit_test.pb.h.
+kit_proto("../integration/main/kit_test.proto")

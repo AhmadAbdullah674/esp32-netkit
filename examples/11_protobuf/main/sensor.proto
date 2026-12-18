@@ -1,0 +1,19 @@
+// The message this example stores and reads back. The build turns it into
+// the C structure demo_Reading (in sensor.pb.h).
+syntax = "proto3";
+
+package demo;
+
+enum Unit {
+  CELSIUS = 0;
+  FAHRENHEIT = 1;
+}
+
+message Reading {
+  uint32 sequence = 1;          // counts up at every start of the board
+  string sensor = 2;            // which sensor
+  float temperature = 3;
+  Unit unit = 4;
+  repeated sint32 history = 5;  // earlier temperatures, in tenths of a degree
+  bytes id = 6;                 // the sensor's serial number
+}

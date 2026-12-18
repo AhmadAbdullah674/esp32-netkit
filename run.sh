@@ -57,10 +57,24 @@ Board settings (the app must call net_provision_serial)
                exit code 0 = the same
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
                (ports 7781 to 7785; see tools/test_server.py)
+  h2-server        run the HTTP/2 test server on this computer
+               (port 7786 with TLS, 7787 without; see tools/h2_server.py)
+  grpc-server      run the gRPC test server on this computer
+               (port 7788 with TLS, 7789 without; see tools/grpc_server.py)
   certs            make the test certificates in certs/ if they are missing
   wifi-set [FILE]  flash, then store the Wi-Fi name and password from FILE on the
                board (default: wifi-cred.txt in the repo root, git-ignored).
                Stored on the board, so every app can use them afterwards.
+
+Protobuf (for apps that name .proto files with kit_proto() in main/CMakeLists.txt;
+a normal build turns them into C by itself. See examples/11_protobuf)
+  proto        make the .pb.c and .pb.h files of the app without compiling it,
+               and say where they are
+  proto FILE.proto...
+               run nanopb's generator on any .proto file: FILE.pb.c and FILE.pb.h
+               are written next to it
+  proto-decode FILE.proto MESSAGE HEX
+               show what encoded bytes contain, e.g. the hex a board printed
 
 Size
   size         binary size: totals, flash and RAM use, room left in the app partition
@@ -129,6 +143,7 @@ APP="$1"
 CMD="${2:-run}"
 shift
 [ $# -gt 0 ] && shift
+START_DIR="$(pwd)"
 
 if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
 elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
@@ -185,6 +200,21 @@ find_elf() {
 }
 
 START_DIR="$(pwd)"
+# The kit's own Python environment (made by setup.sh): nanopb's generator,
+# the HTTP/2 and gRPC test servers. See tools/kit_env.py.
+KIT_PY="$ROOT/.tools/kit_env/bin/python"
+need_kit_env() {
+    [ -x "$KIT_PY" ] || fail "The Python environment .tools/kit_env is missing. Run ./setup.sh to make it."
+}
+
+# A file named on the command line: in the app's folder, or where the command was typed.
+find_file() {
+    if   [ -f "$1" ];            then echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+    elif [ -f "$START_DIR/$1" ]; then echo "$(cd "$(dirname "$START_DIR/$1")" && pwd)/$(basename "$1")"
+    else fail "No such file: $1"
+    fi
+}
+
 cd "$APP_DIR"
 
 case "$CMD" in
@@ -345,6 +375,44 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         ;;
     certs)
         python "$ROOT/tools/make_certs.py" "$@"
+        ;;
+    h2-server|grpc-server)
+        need_kit_env
+        # The server's certificate must be for this computer's current address:
+        # make a new one if the address has changed (or there is none yet).
+        HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
+        python "$ROOT/tools/make_certs.py" --host "$HOST_IP" --if-needed --quiet
+        if [ "$CMD" = "h2-server" ]; then SERVER=h2_server.py; else SERVER=grpc_server.py; fi
+        "$KIT_PY" "$ROOT/tools/$SERVER" "$@"
+        ;;
+
+    proto)
+        need_kit_env
+        GENERATOR="$ROOT/third_party/nanopb/generator/nanopb_generator.py"
+        [ -f "$GENERATOR" ] || fail "third_party/nanopb is missing. Run ./setup.sh to fetch it."
+        if [ $# -eq 0 ]; then
+            # The app's own files, through the build: only the generator step.
+            grep -qs 'kit_proto(' main/CMakeLists.txt components/*/CMakeLists.txt ||
+                fail "This app names no .proto files. In main/CMakeLists.txt, add nanopb to PRIV_REQUIRES
+and, after idf_component_register(...), the line:  kit_proto(\"name.proto\")
+See examples/11_protobuf."
+            idf.py proto
+            echo "Generated files:"
+            ls build/proto/*/*.pb.h build/proto/*/*.pb.c | sed "s|^|  $APP_DIR/|"
+        else
+            # Any file, by hand: the result lands next to it.
+            for f in "$@"; do
+                PROTO="$(find_file "$f")"
+                ( cd "$(dirname "$PROTO")" && "$KIT_PY" "$GENERATOR" "$(basename "$PROTO")" )
+            done
+        fi
+        ;;
+    proto-decode)
+        need_kit_env
+        [ $# -ge 3 ] || fail "Usage: ./run.sh $APP proto-decode FILE.proto MESSAGE HEX
+for example:  ./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801120769"
+        PROTO="$(find_file "$1")"; shift
+        "$KIT_PY" "$ROOT/tools/proto_decode.py" "$PROTO" "$@"
         ;;
 
     erase-data)

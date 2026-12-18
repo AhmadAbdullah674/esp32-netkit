@@ -19,8 +19,14 @@ get_filename_component(KIT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 set(EXTRA_COMPONENT_DIRS "${KIT_ROOT}/components")
 
-# Third-party components fetched by setup.sh at pinned versions (see setup.sh).
-# They are used from disk; nothing is downloaded during a build.
+# Third-party code fetched by setup.sh at pinned versions (THIRD_PARTY in
+# setup.sh). It is used from disk; nothing is downloaded during a build.
+#
+# KIT_THIRD_PARTY lists the ones that are ESP-IDF components as they come.
+# nghttp2 and nanopb are plain C libraries and are not listed:
+# components/nghttp2 and components/nanopb say how to build them, and look
+# for them only when an app uses them, so that apps without HTTP/2 or
+# protobuf build without them.
 set(KIT_THIRD_PARTY littlefs)
 foreach(_kit_dep ${KIT_THIRD_PARTY})
     if(NOT EXISTS "${KIT_ROOT}/third_party/${_kit_dep}/CMakeLists.txt")
@@ -29,6 +35,9 @@ foreach(_kit_dep ${KIT_THIRD_PARTY})
     endif()
     list(APPEND EXTRA_COMPONENT_DIRS "${KIT_ROOT}/third_party/${_kit_dep}")
 endforeach()
+
+# kit_proto(): .proto files into C code (nanopb) for the apps that ask for it.
+include("${CMAKE_CURRENT_LIST_DIR}/kit_proto.cmake")
 
 if(NOT BOARD)
     set(BOARD "devkit_v1")

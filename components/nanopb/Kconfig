@@ -1,0 +1,21 @@
+menu "Kit: protobuf (nanopb)"
+
+    config NANOPB_NO_ERRMSG
+        bool "Leave out the error texts"
+        default n
+        help
+            pb_encode() and pb_decode() say why they failed in a short
+            English text (PB_GET_ERROR), for example "string overflow" or
+            "end-of-stream". With this option the texts are not built in and
+            only success or failure is known. Sets PB_NO_ERRMSG.
+
+    config NANOPB_WITHOUT_64BIT
+        bool "No 64-bit fields"
+        default n
+        help
+            Leaves out the code for 64-bit numbers. Messages can then not
+            have int64, uint64, sint64, fixed64, sfixed64 or double fields:
+            a .proto file with one of them does not compile. Sets
+            PB_WITHOUT_64BIT.
+
+endmenu

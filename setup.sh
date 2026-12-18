@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-command setup for esp32-netkit.
 #
-#   ./setup.sh              install ESP-IDF and the esp32 toolchain
+#   ./setup.sh              install ESP-IDF and the esp32 toolchain, fetch the
+#                           third-party code, make the tools' Python environment
 #   ./setup.sh esp32,esp32s3   install toolchains for several chips
 #
 # Safe to run again: finished steps are skipped.
@@ -11,11 +12,19 @@ set -eu
 
 IDF_VERSION="v6.0"
 IDF_REPO="https://github.com/espressif/esp-idf.git"
-# Third-party components, one per line: <folder under third_party/> <git tag> <repo>.
-# Add the folder name to KIT_THIRD_PARTY in tools/kit.cmake as well.
+# Third-party code, one per line: <folder under third_party/> <git tag> <repo>,
+# and the word "submodules" if its git submodules are needed too.
+# An ESP-IDF component (littlefs) is also named in KIT_THIRD_PARTY in
+# tools/kit.cmake; a plain C library (nghttp2, nanopb) has a folder in
+# components/ that says how to build it.
 THIRD_PARTY="
-littlefs v1.23.4 https://github.com/joltwallet/esp_littlefs.git
+littlefs v1.23.4 https://github.com/joltwallet/esp_littlefs.git submodules
+nghttp2 v1.71.0 https://github.com/nghttp2/nghttp2.git
+nanopb nanopb-0.4.9.3 https://github.com/nanopb/nanopb.git
 "
+# Python packages for nanopb's generator (apps with .proto files) and for the
+# HTTP/2 and gRPC test servers in tools/. They go into .tools/kit_env.
+KIT_ENV_PACKAGES="grpcio==1.86.1 grpcio-tools==1.86.1 protobuf==7.37.0 h2==4.4.1"
 PY_MIN_MINOR=10          # ESP-IDF v6.0 needs Python 3.10+
 PYENV_PY="3.12"          # version installed through pyenv when none is found
 TARGETS="${1:-esp32}"
@@ -107,7 +116,11 @@ fi
 # sys.executable resolves pyenv shims but keeps stable paths (no versioned Cellar path).
 PYTHON_REAL="$("$PYTHON" -c 'import sys; print(sys.executable)')"
 mkdir -p "$TOOLS_BIN"
-ln -sf "$PYTHON_REAL" "$TOOLS_BIN/python3"
+# Not when the choice is the link saved by an earlier run: it would then
+# point at itself.
+if [ "$PYTHON_REAL" != "$TOOLS_BIN/python3" ]; then
+    ln -sf "$PYTHON_REAL" "$TOOLS_BIN/python3"
+fi
 export PATH="$TOOLS_BIN:$PATH"
 echo "Using $("$TOOLS_BIN/python3" --version) at $PYTHON_REAL"
 
@@ -134,13 +147,13 @@ say "Installing toolchains for: $TARGETS (stored in ~/.espressif)"
 # Fetched once at a pinned version, so builds need no network and everyone
 # gets the same code.
 fetch_component() {
-    name="$1"; tag="$2"; repo="$3"
+    name="$1"; tag="$2"; repo="$3"; submodules="${4:-}"
     dir="$ROOT/third_party/$name"
     if [ -d "$dir/.git" ]; then
         have="$(git -C "$dir" describe --tags --exact-match 2>/dev/null || echo unknown)"
         if [ "$have" = "$tag" ]; then
             say "$name $tag already present in third_party/$name/"
-            git -C "$dir" submodule update --init --recursive --depth 1
+            [ -z "$submodules" ] || git -C "$dir" submodule update --init --recursive --depth 1
             return 0
         fi
         say "third_party/$name is at '$have'; replacing it with $tag"
@@ -150,13 +163,51 @@ fetch_component() {
     fi
     say "Fetching $name $tag into third_party/$name/"
     mkdir -p "$ROOT/third_party"
-    git -c advice.detachedHead=false clone -q -b "$tag" --depth 1 --recursive --shallow-submodules "$repo" "$dir"
+    if [ -n "$submodules" ]; then
+        git -c advice.detachedHead=false clone -q -b "$tag" --depth 1 --recursive --shallow-submodules "$repo" "$dir"
+    else
+        git -c advice.detachedHead=false clone -q -b "$tag" --depth 1 "$repo" "$dir"
+    fi
 }
 
-echo "$THIRD_PARTY" | while read -r tp_name tp_tag tp_repo; do
+echo "$THIRD_PARTY" | while read -r tp_name tp_tag tp_repo tp_submodules; do
     [ -n "$tp_name" ] || continue
-    fetch_component "$tp_name" "$tp_tag" "$tp_repo"
+    fetch_component "$tp_name" "$tp_tag" "$tp_repo" "$tp_submodules"
 done
+
+# ------------------------------------------- Python for protobuf and HTTP/2 tools
+# ESP-IDF's own Python environment pins protobuf to an old version, which the
+# packages below do not work with, so they get a small environment of their
+# own. Only apps with .proto files (examples 10 and 11, and the two test
+# projects) and the HTTP/2 and gRPC test servers need it: if it cannot be
+# made, the rest of the kit still works.
+KIT_ENV="$ROOT/.tools/kit_env"
+KIT_ENV_FAILED=""
+if [ -x "$KIT_ENV/bin/python" ] && [ "$(cat "$KIT_ENV/packages.txt" 2>/dev/null)" = "$KIT_ENV_PACKAGES" ]; then
+    say "Python environment for the protobuf and HTTP/2 tools already present in .tools/kit_env/"
+else
+    say "Making the Python environment for the protobuf and HTTP/2 tools in .tools/kit_env/"
+    # shellcheck disable=SC2086
+    if "$TOOLS_BIN/python3" -m venv --clear "$KIT_ENV" &&
+       "$KIT_ENV/bin/python" -m pip install --quiet --disable-pip-version-check $KIT_ENV_PACKAGES; then
+        echo "$KIT_ENV_PACKAGES" > "$KIT_ENV/packages.txt"
+    else
+        KIT_ENV_FAILED=1
+    fi
+fi
+# The generator's first run writes a file of its own next to itself; do that
+# now, so that builds only read it.
+if [ -z "$KIT_ENV_FAILED" ] &&
+   ! "$KIT_ENV/bin/python" "$ROOT/third_party/nanopb/generator/nanopb_generator.py" --version >/dev/null; then
+    KIT_ENV_FAILED=1
+fi
+if [ -n "$KIT_ENV_FAILED" ]; then
+    rm -f "$KIT_ENV/packages.txt"
+    printf '\nWARNING: the Python environment for the protobuf and HTTP/2 tools could not be made\n'
+    printf '(see the messages above). Apps with .proto files (examples 10_grpc and 11_protobuf,\n'
+    printf 'app_tests and the integration tests) will not build until this step works;\n'
+    printf 'everything else does.\n'
+fi
 
 # --------------------------------------------------------------------- Verify
 say "Verifying"

@@ -2,7 +2,7 @@
 """Make the test certificates for TLS: one root certificate that both sides
 use, and the certificates signed by it.
 
-Usage: make_certs.py [--dir certs] [--host ADDRESS] [--force] [--quiet]
+Usage: make_certs.py [--dir certs] [--host ADDRESS] [--if-needed] [--force] [--quiet]
 
 Files, in certs/ at the top of the repo (git-ignored; never commit keys):
 
@@ -21,7 +21,8 @@ Files, in certs/ at the top of the repo (git-ignored; never commit keys):
 
 The root and the board's certificate are made once and kept (the test
 firmware has them built in). The others are cheap and made again on every
-run, because this computer's address can change.
+run, because this computer's address can change; with --if-needed they are
+kept when they still fit (for servers started one by one, by hand).
 
 These are test certificates: the keys lie unprotected on disk.
 """
@@ -120,9 +121,24 @@ def _usable(directory, stem, days_needed=30):
     return cert.not_valid_after_utc > datetime.datetime.now(datetime.timezone.utc) + days_needed * DAY
 
 
-def ensure(directory=DEFAULT_DIR, host=None, force=False, say=print):
+def _server_fits(directory, root, host):
+    """True if the test servers' certificates are there, signed by this root,
+    and the good one names this host."""
+    try:
+        for stem in ('server', 'wrong_host', 'expired', 'wrong_issuer', 'other_ca'):
+            _load(directory, stem)
+        cert, _ = _load(directory, 'server')
+        cert.verify_directly_issued_by(root[0])
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except Exception:       # missing, unreadable, or signed by an earlier root
+        return False
+    return _usable(directory, 'server') and host in [str(name.value) for name in names]
+
+
+def ensure(directory=DEFAULT_DIR, host=None, force=False, say=print, if_needed=False):
     """Create what is missing; with host, also (re)make the certificates of
-    this computer's test servers. Returns the directory."""
+    this computer's test servers (with if_needed: only if they do not fit
+    this host any more). Returns the directory."""
     os.makedirs(directory, exist_ok=True)
 
     if force or not _usable(directory, 'root_ca'):
@@ -135,7 +151,7 @@ def ensure(directory=DEFAULT_DIR, host=None, force=False, say=print):
         _write(directory, 'board', *make_leaf(root, [BOARD_NAME, '127.0.0.1'], last_day=3650))
         say(f'made {directory}/board.pem')
 
-    if host is not None:
+    if host is not None and not (if_needed and not force and _server_fits(directory, root, host)):
         here = ['localhost', '127.0.0.1'] + ([host] if host not in ('localhost', '127.0.0.1') else [])
         other = make_root('untrusted test root')
         _write(directory, 'other_ca', *other)
@@ -151,10 +167,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dir', default=DEFAULT_DIR)
     ap.add_argument('--host', help="this computer's network address, for its test servers")
+    ap.add_argument('--if-needed', action='store_true',
+                    help='with --host: keep the test servers\' certificates if they are for this address')
     ap.add_argument('--force', action='store_true', help='make a new root as well')
     ap.add_argument('--quiet', action='store_true')
     args = ap.parse_args()
-    ensure(args.dir, args.host, args.force, (lambda text: None) if args.quiet else print)
+    ensure(args.dir, args.host, args.force, (lambda text: None) if args.quiet else print, args.if_needed)
     return 0
 
 
