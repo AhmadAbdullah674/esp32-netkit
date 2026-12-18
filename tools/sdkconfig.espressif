@@ -1,0 +1,11 @@
+# Use Espressif's implementations where the kit offers a choice, instead of
+# this repo's own. For running the same tests against both:
+#   ./run.sh integration espressif
+# In an app, choose in menuconfig ("Kit: HTTP client", "Kit: WebSocket
+# client", "Kit: HTTP server") or put the lines wanted in the app's
+# sdkconfig.defaults. Each choice is independent of the others.
+CONFIG_NET_HTTP_IMPL_ESPRESSIF=y
+CONFIG_NET_WS_IMPL_ESPRESSIF=y
+CONFIG_NET_HTTP_SERVER_IMPL_ESPRESSIF=y
+# Espressif's server opens 3 sockets for itself, per server.
+CONFIG_LWIP_MAX_SOCKETS=16

@@ -1,0 +1,36 @@
+menu "Kit: WebSocket client (net_ws)"
+
+    choice NET_WS_IMPL
+        prompt "Implementation behind ws_connect()"
+        default NET_WS_IMPL_KIT
+        help
+            The calls in net_ws.h are the same either way. The choice is
+            about connections this device opens. WebSockets accepted by
+            the HTTP server on this device are not affected.
+
+        config NET_WS_IMPL_KIT
+            bool "This repo's own (hand-written, about 3 KB)"
+            help
+                Small, and reports failures in plain words (see net_last_error()).
+                Uses net_tls for wss://.
+
+        config NET_WS_IMPL_ESPRESSIF
+            bool "Espressif's WebSocket transport (tcp_transport)"
+            select WS_TRANSPORT
+            help
+                ESP-IDF's esp_transport_ws on its TCP and TLS transports
+                (esp-tls). Differences from the calls' description:
+                a message longer than WS_TX_BUFFER bytes is sent as
+                several fragments, not as one frame; frames from the
+                server that are masked or use reserved bits are not
+                refused; a message the server sends in the same packet as
+                its handshake reply is seen only when more data arrives;
+                the root certificate is always the file certs/root_ca.pem
+                in storage (net_tls_set_ca_pem() has no effect); each
+                connection also keeps the transport's handshake buffer
+                (CONFIG_WS_BUFFER_SIZE, 1 KB); some failure texts are less
+                exact, and ESP-IDF logs its own error lines.
+
+    endchoice
+
+endmenu

@@ -1,0 +1,458 @@
+# ESP32 DevKit V1 + ESP-IDF v6.0 — Setup & Command Reference
+
+Board: ESP32 DevKit V1 (ESP32-D0WD-V3, rev v3.1, dual core 240 MHz, Wi-Fi + BT, 4 MB flash, 40 MHz crystal)
+Serial port: `/dev/tty.usbserial-0001` (CP210x USB-UART)
+
+## Repo layout
+
+```
+esp32-netkit/
+├── esp-idf/           # ESP-IDF v6.0 clone (git-ignored)
+├── setup.sh           # one-command install
+├── env.sh             # source in every new terminal
+├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket
+├── examples/          # 01_hello, 02_tasks, 03_storage, 04_wifi, 05_tcp_echo, ...
+├── boards/devkit_v1/  # flash size and partition table for this board
+├── third_party/       # pinned external components fetched by setup.sh (git-ignored)
+├── tools/             # kit.cmake, debug config, script helpers
+├── LATER.md           # deferred features
+├── app_tests/         # on-device tests for the components
+│   └── integration/   # tests that need this computer as the other end
+├── .python-version    # pyenv pin -> 3.12.16
+└── ESP32_GUIDE.md     # this file
+```
+
+Toolchains, OpenOCD, GDB and the IDF Python venv live in `~/.espressif/` (outside the repo).
+
+---
+
+## 1. One-time setup
+
+```bash
+./setup.sh            # Python check, ESP-IDF v6.0 clone, esp32 toolchain
+./setup.sh esp32,esp32s3   # more chips
+```
+
+The script is safe to run again. The manual steps it performs are below, for reference.
+
+### Python via pyenv
+ESP-IDF v6.0 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv.
+
+```bash
+brew install pyenv
+# Homebrew clang 13 on PATH cannot link against the current macOS SDK
+# ("ld: library 'System' not found"), so build Python with Apple's clang:
+env -u LDFLAGS -u CPPFLAGS CC=/usr/bin/clang SDKROOT=$(xcrun --show-sdk-path) pyenv install 3.12
+cd ~/esp32-netkit && pyenv local 3.12.16
+```
+
+Add pyenv to your shell if not already there (`~/.zshrc` or `~/.bash_profile`):
+```bash
+export PYENV_ROOT="$HOME/.pyenv"
+export PATH="$PYENV_ROOT/shims:$PATH"
+eval "$(pyenv init -)"
+```
+
+### Clone and install ESP-IDF v6.0
+```bash
+cd ~/esp32-netkit
+git clone -b v6.0 --depth 1 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git esp-idf
+cd esp-idf
+./install.sh esp32          # installs xtensa toolchain, openocd-esp32, gdb, python venv into ~/.espressif
+```
+
+To add other chips later: `./install.sh esp32,esp32s3,esp32c3`.
+
+---
+
+## 2. Every new terminal: activate the environment
+
+```bash
+cd ~/esp32-netkit
+. ./env.sh
+```
+
+`env.sh` puts the Python chosen by `setup.sh` first on PATH, then sources `esp-idf/export.sh`.
+
+Optional alias for your shell rc:
+```bash
+alias get_idf='. $HOME/esp32-netkit/env.sh'
+```
+
+After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` and `python -m esptool` are on PATH.
+
+---
+
+## 3. The short way: `run.sh`
+
+`run.sh` wraps the commands in the sections below, activates the environment itself and finds the serial port (override with `ESPPORT=/dev/...`).
+
+| Task | Command |
+|---|---|
+| List apps | `./run.sh list` |
+| Build, flash, monitor | `./run.sh 02_tasks` |
+| Build only / flash only / monitor only | `./run.sh 02_tasks build` / `flash` / `monitor` |
+| Binary size and RAM use, room left in the app partition | `./run.sh 02_tasks size` |
+| Size per component and per source file | `./run.sh 02_tasks size-detail` |
+| Debug build with GDB over the serial cable | `./run.sh 02_tasks debug` |
+| Attach GDB to a board already running a debug build | `./run.sh 02_tasks gdb` |
+| GDB command cheat sheet | `./run.sh 02_tasks tasks-help` |
+| Decode crash addresses to file:line | `./run.sh 02_tasks decode 0x400d1234 0x400d5678` |
+| Run the on-device tests, exit code 0 = pass | `./run.sh app_tests test` |
+| Store Wi-Fi name and password on the board from `wifi-cred.txt` | `./run.sh 04_wifi wifi-set` |
+| Store any setting on the board | `./run.sh 05_tcp_echo set KEY VALUE` |
+| Store this computer's address on the board (`echo.host`) | `./run.sh 05_tcp_echo set-host` |
+| Run the TCP/UDP echo server on this computer | `./run.sh 05_tcp_echo echo-server` |
+| Run the integration tests (board against this computer) | `./run.sh integration` |
+| Edit configuration | `./run.sh 02_tasks menuconfig` |
+| Delete build output | `./run.sh 02_tasks clean` |
+| Erase only stored files and settings (asks first) | `./run.sh 03_storage erase-data` |
+| Erase the whole flash (asks first) | `./run.sh 02_tasks erase` |
+
+### Debug builds
+`./run.sh <app> debug` builds into `build_debug/` with the settings in `tools/sdkconfig.debug`, so the normal build is untouched:
+- GDB stub on the serial port: **Ctrl+C in the monitor stops the program and opens GDB**; a crash opens GDB at the faulting line. No JTAG probe needed.
+- `-Og` optimisation, so stepping and variables are accurate.
+- Stack overflow detection (canary, compiler stack protector, watchpoint at stack end) and light heap poisoning.
+
+The app must use the `diag` component (or list `esp_gdbstub` in `PRIV_REQUIRES`), otherwise GDB support is not built; `run.sh` reports that.
+
+Only one program can hold the serial port. Close minicom, screen or another monitor before flashing; `run.sh` names the program holding the port.
+
+## 3a. Build-time analysis: `analyze.sh`
+
+Inspects what the build produced. It never touches the board, and rebuilds first so results match the current source. Add `BUILD=build_debug` in front to inspect the debug build.
+
+| Question | Command |
+|---|---|
+| How big is the binary, and how much flash/RAM is left? | `./analyze.sh 02_tasks size` |
+| Which components and files take the space? | `./analyze.sh 02_tasks size-detail` |
+| Which functions and variables are largest? | `./analyze.sh 02_tasks symbols 30` |
+| Only those from my file / matching a name | `./analyze.sh 02_tasks symbols 30 main.c` |
+| What sections does the ELF have? | `./analyze.sh 02_tasks sections` |
+| What did my change cost? | `./analyze.sh 02_tasks size-save`, edit, then `size-diff` |
+| Assembly of one function, with the C source | `./analyze.sh 02_tasks asm producer` |
+| Assembly of a whole source file | `./analyze.sh 02_tasks asm-file main.c` |
+| Where does a symbol live (address, size, RAM or flash)? | `./analyze.sh 02_tasks where s_shared_count` |
+| Which functions use the most stack per call? | `./analyze.sh 02_tasks stack 25` |
+| What does a function call? | `./analyze.sh 02_tasks calls producer` |
+| Which text constants are in the binary? | `./analyze.sh 02_tasks strings consumer` |
+| Which config options are active? | `./analyze.sh 02_tasks config gdbstub` |
+| Exact compiler flags for a file | `./analyze.sh 02_tasks flags main.c` |
+| Which components are linked in? | `./analyze.sh 02_tasks components` |
+
+Notes:
+- `asm` reports nothing for a function the compiler inlined or removed; `symbols 20 <name>` shows whether it exists.
+- `stack` is each function's own frame only. For the real worst case of a task, use the `stack_free` figure printed by `diag` at run time.
+- `size-diff` may show a constant +64 bytes in `libesp_hw_support.a` (RTC reserved memory counted on one side only); ignore it.
+- Other files worth opening directly: `build/<app>.map` (linker map: why each object was pulled in) and `build/compile_commands.json` (for clangd or other editors).
+
+## 3b. Build / flash / monitor with `idf.py`
+
+Run from inside a project directory (e.g. `examples/02_tasks/`). Port shortcut:
+```bash
+export ESPPORT=/dev/tty.usbserial-0001   # then -p can be omitted
+export ESPBAUD=460800                    # flash baud (optional)
+```
+
+| Task | Command |
+|---|---|
+| Set target chip (once per project, wipes sdkconfig) | `idf.py set-target esp32` |
+| Build | `idf.py build` |
+| Flash everything (bootloader + partition table + app) | `idf.py -p /dev/tty.usbserial-0001 flash` |
+| Flash app only (faster) | `idf.py -p /dev/tty.usbserial-0001 app-flash` |
+| Serial monitor | `idf.py -p /dev/tty.usbserial-0001 monitor` |
+| Build + flash + monitor in one go | `idf.py -p /dev/tty.usbserial-0001 flash monitor` |
+| Erase the whole flash (incl. NVS / Wi-Fi creds) | `idf.py -p /dev/tty.usbserial-0001 erase-flash` |
+| Clean build dir | `idf.py fullclean` |
+| Size summary | `idf.py size` / `idf.py size-components` / `idf.py size-files` |
+
+### Monitor keys
+- `Ctrl+]` — exit monitor
+- `Ctrl+T` then `Ctrl+H` — help menu
+- `Ctrl+T` then `Ctrl+R` — reset the board
+- `Ctrl+T` then `Ctrl+F` — build + flash app, then continue monitoring
+- `Ctrl+T` then `Ctrl+A` — build + flash app only
+
+The monitor decodes crash backtraces (`Backtrace: 0x400d...`) into file:line automatically, using `build/<project>.elf`.
+
+### If flashing fails to connect
+`Failed to connect to ESP32: No serial data received` → hold the **BOOT** button, start flashing, release BOOT when `Connecting...` appears. If that is needed every time, a 10 µF cap between EN and GND fixes the auto-reset timing.
+
+---
+
+## 4. Creating a new project
+
+```bash
+cd ~/esp32-netkit
+idf.py create-project my_app          # empty skeleton
+# or copy an example:
+cp -r esp-idf/examples/wifi/getting_started/station ./wifi_station
+cd wifi_station
+idf.py set-target esp32
+echo 'CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y' >> sdkconfig.defaults
+idf.py menuconfig                     # set SSID / password under "Example Configuration"
+idf.py -p /dev/tty.usbserial-0001 flash monitor
+```
+
+Useful examples for this board:
+- `esp-idf/examples/wifi/getting_started/station` — connect to an AP
+- `esp-idf/examples/wifi/getting_started/softAP` — board as AP
+- `esp-idf/examples/protocols/http_server/simple` — HTTP server
+- MQTT is a registry component in v6.0: `idf.py add-dependency "espressif/mqtt"`
+- `esp-idf/examples/protocols/sockets/` — raw TCP/UDP
+- `esp-idf/examples/get-started/blink` — LED (DevKit V1 onboard LED = **GPIO2**)
+
+Add a component from the registry: `idf.py add-dependency "espressif/led_strip^3"`.
+
+---
+
+## 5. "Device tree" in ESP-IDF = Kconfig / sdkconfig
+
+ESP-IDF does **not** use a Linux/Zephyr-style device tree. Hardware and feature configuration is split as follows:
+
+| What | Where |
+|---|---|
+| Chip target | `idf.py set-target esp32` |
+| Build/SoC/driver/Wi-Fi/FreeRTOS options | `idf.py menuconfig` → saved to `sdkconfig` |
+| Defaults you commit to git | `sdkconfig.defaults` (generate with `idf.py save-defconfig`) |
+| Your own config options | `main/Kconfig.projbuild` (shows up in menuconfig) |
+| Pin assignment (GPIO, I2C, SPI, UART pins) | In C code via driver structs, e.g. `gpio_config_t`, `i2c_master_bus_config_t`, `spi_bus_config_t` — often exposed as Kconfig options |
+| Flash layout | Partition table: menuconfig → *Partition Table*, or a custom `partitions.csv` |
+
+Notes:
+- `sdkconfig` is regenerated from `sdkconfig.defaults` if you delete it. Commit `sdkconfig.defaults`; committing `sdkconfig` is optional.
+- This board has **4 MB** flash; the IDF default is 2 MB. Always put `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` in `sdkconfig.defaults`.
+- Custom partition table: set `CONFIG_PARTITION_TABLE_CUSTOM=y` and `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"`, then `idf.py partition-table` to print it.
+
+Minimal `partitions.csv` (4 MB, OTA-capable):
+```
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xf000,   0x2000
+phy_init, data, phy,     0x11000,  0x1000
+ota_0,    app,  ota_0,   0x20000,  0x1E0000
+ota_1,    app,  ota_1,   0x200000, 0x1E0000
+```
+
+### DevKit V1 pin notes
+- Onboard LED: GPIO2. BOOT button: GPIO0. EN = reset.
+- UART0 (console/flashing): GPIO1 TX, GPIO3 RX — do not reuse.
+- GPIO6–11: connected to SPI flash — **never use**.
+- GPIO34–39: input only, no pull-ups.
+- Strapping pins (avoid driving at boot): GPIO0, 2, 5, 12, 15.
+- ADC2 pins cannot be used while Wi-Fi is active — use ADC1 (GPIO32–39).
+- Default I2C choice: SDA GPIO21, SCL GPIO22. VSPI: MOSI 23, MISO 19, SCK 18, CS 5.
+
+---
+
+## 6. Debugging
+
+### a) Logging
+```c
+#include "esp_log.h"
+static const char *TAG = "app";
+ESP_LOGI(TAG, "value=%d", v);   // E, W, I, D, V levels
+```
+- Default log level: menuconfig → *Component config → Log*.
+- Per-tag at runtime: `esp_log_level_set("wifi", ESP_LOG_WARN);`
+
+### b) Crash analysis
+- Panic backtrace is decoded automatically by `idf.py monitor`.
+- Manual decode: `xtensa-esp32-elf-addr2line -pfiaC -e build/<project>.elf 0x400d1234 0x400d5678`
+- Core dump to flash: menuconfig → *Component config → ESP System Settings → Core dump → Flash*, add a `coredump` partition (`coredump, data, coredump, , 64K`), then after a crash: `idf.py -p /dev/tty.usbserial-0001 coredump-info` (or `coredump-debug` for GDB).
+- GDB stub over UART (no JTAG needed): menuconfig → *ESP System Settings → Panic handler behaviour → GDBStub on panic*. On crash, `idf.py monitor` drops into GDB.
+
+### c) JTAG (breakpoints, stepping)
+DevKit V1 has **no built-in JTAG**. Use an external probe (ESP-Prog or any FT2232H) wired as:
+
+| ESP32 | JTAG |
+|---|---|
+| GPIO13 | TCK |
+| GPIO12 | TDI |
+| GPIO15 | TDO |
+| GPIO14 | TMS |
+| GND | GND |
+
+Then, in two terminals from the project dir:
+```bash
+# terminal 1
+openocd -f interface/ftdi/esp_ftdi.cfg -f target/esp32.cfg
+#   (or: idf.py openocd --openocd-commands "-f interface/ftdi/esp_ftdi.cfg -f target/esp32.cfg")
+# terminal 2
+idf.py gdb          # or: idf.py gdbgui
+```
+Inside GDB: `mon reset halt`, `b app_main`, `c`, `bt`, `info threads`.
+Note: GPIO12 is a strapping pin (flash voltage). If the board fails to boot with the probe attached, burn the flash-voltage eFuse (`python -m espefuse -p /dev/tty.usbserial-0001 set-flash-voltage 3.3V`). **That eFuse burn is irreversible.**
+
+---
+
+## 7. Low-level tools (esptool / espefuse)
+
+v6.0 uses esptool v5: subcommands use hyphens (`flash-id`, not `flash_id`).
+
+```bash
+python -m esptool -p /dev/tty.usbserial-0001 chip-id
+python -m esptool -p /dev/tty.usbserial-0001 flash-id        # chip type, MAC, flash size
+python -m esptool -p /dev/tty.usbserial-0001 read-mac
+python -m esptool -p /dev/tty.usbserial-0001 erase-flash
+python -m esptool -p /dev/tty.usbserial-0001 read-flash 0 0x400000 backup.bin   # dump 4 MB
+python -m esptool -p /dev/tty.usbserial-0001 write-flash 0x0 backup.bin         # restore dump
+python -m esptool image-info build/<project>.bin
+
+idf.py -p /dev/tty.usbserial-0001 efuse-summary              # read-only eFuse view
+```
+
+Flash a prebuilt image without `idf.py` (from `build/`):
+```bash
+python -m esptool --chip esp32 -p /dev/tty.usbserial-0001 -b 460800 \
+  --before default-reset --after hard-reset write-flash "@flash_args"
+```
+
+> **Warning:** `espefuse burn-*` commands permanently modify the chip. Run `efuse-summary` and double-check before any burn.
+
+---
+
+## 8. Updating / switching ESP-IDF
+
+```bash
+cd ~/esp32-netkit/esp-idf
+git fetch --depth 1 origin tag v6.0.1        # example patch release
+git checkout v6.0.1
+git submodule update --init --recursive --depth 1
+./install.sh esp32
+```
+After switching versions, run `idf.py fullclean` in each project.
+
+Remove all installed tools (if needed): `rm -rf ~/.espressif`, then rerun `./install.sh esp32`.
+
+---
+
+## 9. Verified 01_hello output (this board)
+
+```
+I (185) app_init: ESP-IDF:          v6.0
+Hello world!
+This is esp32 chip with 2 CPU core(s), WiFi/BTBLE, silicon revision v3.1, 4MB external flash
+Minimum free heap size: 304764 bytes
+Restarting in 10 seconds...
+```
+
+---
+
+## 10. On-device tests
+
+`app_tests/` runs the Unity tests for every shared component on the board itself.
+
+```bash
+cd app_tests
+idf.py set-target esp32        # first time only
+idf.py -p /dev/tty.usbserial-0001 flash monitor
+```
+
+Look for the summary at the end:
+```
+11 Tests 0 Failures 0 Ignored
+OK
+APP_TESTS DONE: PASS
+```
+Add tests for a component in `app_tests/main/test_<component>.c` and list the file in `app_tests/main/CMakeLists.txt`.
+
+### Integration tests
+
+Tests that need a second machine live in `app_tests/integration/`. One command starts the test servers on this computer, flashes the board, tells it this computer's address and waits for the result:
+
+```bash
+./run.sh integration
+```
+
+They cover DNS, TCP and UDP echo with the computer, a refused port, a connect timeout, a server that closes, and upload speed. The board needs Wi-Fi credentials (`./run.sh 04_wifi wifi-set`) and must be on the same network as the computer. The first time, macOS may ask whether Python may accept incoming connections.
+
+They also cover HTTP, HTTPS, WebSocket (`ws://`, `wss://`) and TLS certificate checks against `tools/test_server.py`, and, with the roles swapped, the board's own HTTP/HTTPS/WebSocket server, which `tools/board_client.py` checks from the computer. For that last part the computer must be allowed to open connections to devices on the network: on macOS, System Settings > Privacy & Security > Local Network, allow the terminal program. A refusal shows as `No route to host`.
+
+The test servers can also be run by hand, for trying things from the board or with `curl`:
+
+```bash
+. ./env.sh
+python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785
+python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
+./run.sh app_tests test-server       # the same test server through run.sh
+./run.sh app_tests certs             # make the test certificates if they are missing
+```
+
+### Hand-written or Espressif's HTTP and WebSocket
+
+The calls in `net_http.h`, `net_ws.h` and `net_http_server.h` run on this repo's own code by default. Each can be switched to Espressif's implementation without changing the app:
+
+| Calls | menuconfig entry | Line for the app's `sdkconfig.defaults` | Espressif code used |
+|---|---|---|---|
+| `http_get()`, `http_client_*()` | Kit: HTTP client | `CONFIG_NET_HTTP_IMPL_ESPRESSIF=y` | `esp_http_client` |
+| `ws_connect()` and the calls on its connections | Kit: WebSocket client | `CONFIG_NET_WS_IMPL_ESPRESSIF=y` | `esp_transport_ws` |
+| `http_server_start()`, `http_req_*()`, `http_reply*()` | Kit: HTTP server | `CONFIG_NET_HTTP_SERVER_IMPL_ESPRESSIF=y` | `esp_http_server`, `esp_https_server` |
+
+```bash
+./run.sh <app> menuconfig            # choose, then build as usual
+./run.sh integration espressif       # the integration tests with all three on Espressif's code
+```
+
+After editing `sdkconfig.defaults`, run `./run.sh <app> clean` once. What behaves differently is listed in the help text of each menu entry. The hand-written code is the one this repo maintains and tests fully: it is smaller (about 80 KB less flash with all three) and was faster in our measurements; the Espressif variants are there for comparison and have known failing tests (see `LATER.md`).
+
+### Test certificates
+
+```bash
+. ./env.sh
+python tools/make_certs.py           # creates certs/ if missing
+python tools/make_certs.py --force   # new root as well; rebuild the test firmware afterwards
+```
+
+`certs/` (git-ignored) holds one root certificate, `root_ca.pem`, used by both sides: the board trusts it when it connects to the computer's test servers, and the computer trusts it when it connects to the board. Signed by it: `board.pem` for the board's server (name `esp32.test`) and `server.pem` for the computer's servers, plus deliberately bad ones (`wrong_host`, `expired`, `wrong_issuer`) that the board must refuse. The test projects build the root and the board's certificate into the firmware. These are test certificates; the private keys lie unprotected next to them.
+
+To use TLS in your own app, the board needs the root certificate of the server it talks to as `certs/root_ca.pem` in storage (`storage_write(STORAGE_PATH_ROOT_CA, pem, strlen(pem))`), and the clock set (`net_time_sync(10000)`) after Wi-Fi connects.
+
+### Setup prompt on the board
+
+Apps that use Wi-Fi offer a setup prompt for 3 seconds after reset. Press Enter in the monitor, then:
+
+```
+setup> wifi                     enter the Wi-Fi name and password
+setup> set echo.host 192.168.x.x
+setup> mac private              private | random | factory | aa:bb:cc:dd:ee:ff
+setup>                          (empty line) continue booting
+```
+
+---
+
+## 11. Flash layout and stored data
+
+Partition table: `boards/devkit_v1/partitions.csv`.
+
+| Offset | Size | Name | Holds |
+|---|---|---|---|
+| `0x1000` | 28 KB | bootloader | second-stage bootloader |
+| `0x8000` | 4 KB | partition table | this table |
+| `0x9000` | 24 KB | `nvs` | Wi-Fi driver internals (calibration, its own settings) |
+| `0xF000` | 4 KB | `phy_init` | radio calibration defaults |
+| `0x10000` | 2 MB | `factory` | the app |
+| `0x210000` | 1.9 MB | `app_data` | LittleFS, mounted at `/data` |
+| `0x3F0000` | 64 KB | `coredump` | reserved for crash dumps |
+
+Inside `app_data` (through the `storage` component):
+
+| Path | Content | Typical size |
+|---|---|---|
+| `kv/<key>` | one setting per file (`storage_kv_set/get`) | bytes |
+| `kv/wifi.ssid`, `kv/wifi.pass` | Wi-Fi credentials | up to 32 and 63 bytes |
+| `kv/wifi.mac`, `kv/wifi.mac.private` | MAC address mode, and the generated private address | under 20 bytes |
+| `certs/root_ca.pem` | server root certificate | 1 to 2 KB |
+| `certs/client.pem`, `certs/client.key` | client certificate and key, if the server needs them | 1 to 3 KB each |
+
+Each file takes at least one 4 KB flash block, so a dozen small files use about 50 KB of the 1.9 MB.
+
+The data is not encrypted: anyone holding the board can read it out.
+
+Useful commands:
+```bash
+idf.py partition-table                       # print the table of the current project
+./run.sh 03_storage erase-data               # wipe app_data only
+python -m esptool -p /dev/tty.usbserial-0001 read-flash 0x210000 0x1E0000 app_data.bin   # back up app_data
+```

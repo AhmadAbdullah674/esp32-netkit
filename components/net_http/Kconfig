@@ -1,0 +1,27 @@
+menu "Kit: HTTP client (net_http)"
+
+    choice NET_HTTP_IMPL
+        prompt "Implementation behind http_get(), http_post() and http_client_*()"
+        default NET_HTTP_IMPL_KIT
+        help
+            The calls in net_http.h are the same either way.
+
+        config NET_HTTP_IMPL_KIT
+            bool "This repo's own (hand-written, about 4 KB)"
+            help
+                Small, and reports failures in plain words (see net_last_error()).
+                Uses net_tls for https://.
+
+        config NET_HTTP_IMPL_ESPRESSIF
+            bool "Espressif's esp_http_client (about 30 KB more)"
+            help
+                ESP-IDF's HTTP client, with its own TLS layer (esp-tls) and
+                parser (http_parser). Differences from the calls' description:
+                the connection is made at the first request, not in
+                http_client_open(); the root certificate is always the file
+                certs/root_ca.pem in storage (net_tls_set_ca_pem() has no
+                effect); some failure texts are less exact.
+
+    endchoice
+
+endmenu

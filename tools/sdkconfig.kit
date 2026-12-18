@@ -1,0 +1,5 @@
+# Settings every app in this repo gets, before the board's and the app's own.
+
+# Check certificate validity dates in TLS. ESP-IDF leaves this off; with it
+# on, the clock must be set first (net_time_sync), or TLS refuses to connect.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y

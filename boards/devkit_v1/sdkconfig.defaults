@@ -1,0 +1,5 @@
+# ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM).
+# Applied to every app before the app's own sdkconfig.defaults.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# Partition table: boards/devkit_v1/partitions.csv (path filled in by tools/kit.cmake).
+CONFIG_PARTITION_TABLE_CUSTOM=y

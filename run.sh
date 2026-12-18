@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# Build, flash, inspect and debug an app.
+#
+#   ./run.sh list
+#   ./run.sh <app> [command] [args]
+#
+# <app> is a folder name under examples/ (e.g. 02_tasks), "app_tests", or a path.
+# Run "./run.sh help" for the commands.
+# Serial port: found automatically, or set ESPPORT=/dev/...
+
+set -eu
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'USAGE'
+Usage: ./run.sh list
+       ./run.sh <app> [command] [args]
+
+Everyday
+  run          build, flash, open the monitor (default)
+  build        build only
+  flash        build and flash
+  monitor      open the serial monitor              (Ctrl+] exits)
+  test         build, flash, wait for the app_tests result; exit code 0 = pass
+  ./run.sh integration
+               tests that need this computer as the other end (TCP, UDP, DNS, HTTP,
+               HTTPS, WebSocket, and the board as server): makes the test certificates,
+               starts test servers here, flashes app_tests/integration, exits 0 on pass
+  ./run.sh integration espressif
+               the same, with Espressif's HTTP client behind the kit's calls
+
+Board settings (the app must call net_provision_serial)
+  set KEY VALUE    store a setting on the board
+  set-host         store this computer's address as echo.host (for 05_tcp_echo)
+  echo-server      run the TCP/UDP echo server on this computer (port 7777)
+  test-server      run the HTTP/HTTPS/WebSocket test server on this computer
+               (ports 7781 to 7785; see tools/test_server.py)
+  certs            make the test certificates in certs/ if they are missing
+  wifi-set [FILE]  flash, then store the Wi-Fi name and password from FILE on the
+               board (default: wifi-cred.txt in the repo root, git-ignored).
+               Stored on the board, so every app can use them afterwards.
+
+Size
+  size         binary size: totals, flash and RAM use, room left in the app partition
+  size-detail  the same per component and per source file
+               (more build-time analysis: ./analyze.sh help)
+
+Debug
+  debug        debug build (GDB over serial, -Og, stack and heap checks),
+               flash, open the monitor. In the monitor:
+                 Ctrl+C   stop the program and open GDB
+                 a crash  opens GDB at the faulting line
+  gdb          attach GDB to a board already running a debug build
+  decode ADDR...   turn crash addresses (0x400d....) into function, file:line
+  tasks-help   GDB commands worth knowing
+
+Housekeeping
+  menuconfig   edit the configuration
+  clean        delete build output
+  erase-data   erase only the stored files and settings (asks first)
+  erase        erase the whole flash chip (asks first)
+USAGE
+}
+
+gdb_help() {
+    cat <<'GDBHELP'
+GDB quick reference (after Ctrl+C in "./run.sh <app> debug")
+  bt                   call stack of the current task
+  info threads         all FreeRTOS tasks
+  thread 3             switch to task 3, then bt
+  frame 2              select a stack frame
+  info locals          local variables in that frame
+  p var   p/x var      print a variable (hex)
+  p *ptr@8             print 8 items from a pointer
+  x/16xb addr          dump 16 bytes of memory
+  b file.c:42          breakpoint (the ESP32 has 2 hardware breakpoints)
+  watch var            stop when var changes (2 watchpoints)
+  c  n  s  finish      continue, next line, step into, run to return
+  q                    quit GDB; the monitor resumes
+Breakpoints only work on code in flash through hardware breakpoints, so
+keep at most 2 set at a time.
+GDBHELP
+}
+
+[ $# -ge 1 ] || { usage; exit 1; }
+
+case "$1" in
+    help|-h|--help) usage; exit 0 ;;
+    list)
+        for d in "$ROOT"/examples/*/ "$ROOT"/app_tests/ "$ROOT"/app_tests/integration/; do
+            [ -f "$d/CMakeLists.txt" ] && echo "${d#"$ROOT"/}" | sed -e 's|^examples/||' -e 's|/$||'
+        done
+        exit 0 ;;
+esac
+
+# "./run.sh integration" = the integration tests, with the test servers on this computer.
+if [ "$1" = "integration" ] && [ $# -eq 1 ]; then
+    set -- app_tests/integration integration
+elif [ "$1" = "integration" ] && [ "${2:-}" = "espressif" ]; then
+    set -- app_tests/integration integration espressif
+fi
+
+APP="$1"
+CMD="${2:-run}"
+shift
+[ $# -gt 0 ] && shift
+
+if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
+elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
+elif [ -f "$APP/CMakeLists.txt" ];                then APP_DIR="$(cd "$APP" && pwd)"
+else fail "No app named '$APP'. Try: ./run.sh list"
+fi
+
+if [ "$CMD" = "tasks-help" ]; then gdb_help; exit 0; fi
+
+if ! command -v idf.py >/dev/null 2>&1; then
+    [ -f "$ROOT/esp-idf/export.sh" ] || fail "ESP-IDF is not installed. Run ./setup.sh first."
+    set +eu
+    # shellcheck disable=SC1091
+    . "$ROOT/env.sh" >/dev/null 2>&1 || fail "Could not activate ESP-IDF. Run: . ./env.sh"
+    set -eu
+fi
+
+find_port() {
+    if [ -n "${ESPPORT:-}" ]; then echo "$ESPPORT"; return 0; fi
+    found=""
+    count=0
+    for p in /dev/tty.usbserial-* /dev/tty.SLAB_USBtoUART* /dev/tty.wchusbserial* \
+             /dev/tty.usbmodem* /dev/ttyUSB* /dev/ttyACM*; do
+        [ -e "$p" ] || continue
+        found="$found $p"
+        count=$((count + 1))
+    done
+    [ "$count" -ge 1 ] || fail "No serial port found. Plug in the board, or set ESPPORT=/dev/..."
+    [ "$count" -eq 1 ] || fail "Several serial ports found:$found
+Choose one: ESPPORT=/dev/... ./run.sh $APP $CMD"
+    echo "${found# }"
+}
+
+# Stop early, with the culprit named, when another program has the port open.
+check_port_free() {
+    holder="$(lsof "$1" 2>/dev/null | awk 'NR==2 {print $1 " (pid " $2 ")"}')"
+    [ -z "$holder" ] || fail "$1 is in use by $holder. Close it and try again."
+}
+
+# Debug builds live in build_debug/ with their own sdkconfig.
+# KIT_DEBUG makes tools/kit.cmake add tools/sdkconfig.debug to the defaults.
+debug_args() {
+    DEBUG_ARGS=(-B build_debug -D "SDKCONFIG=build_debug/sdkconfig" -D KIT_DEBUG=1)
+}
+
+# Newest app ELF: prefer the normal build unless only a debug build exists.
+find_elf() {
+    for dir in "$@"; do
+        for f in "$APP_DIR/$dir"/*.elf; do
+            [ -f "$f" ] && { echo "$f"; return 0; }
+        done
+    done
+    return 1
+}
+
+cd "$APP_DIR"
+
+case "$CMD" in
+    build)      idf.py build ;;
+    flash)      PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" flash ;;
+    monitor)    PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" monitor ;;
+    run)        PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" flash monitor ;;
+    menuconfig) idf.py menuconfig ;;
+    clean)      rm -rf build build_debug build_espressif sdkconfig sdkconfig.old
+                echo "Removed build output and sdkconfig in $APP_DIR (settings are rebuilt from the defaults)" ;;
+
+    integration)
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        # "espressif": the same tests with Espressif's implementations behind the
+        # kit's calls (tools/sdkconfig.espressif), built into build_espressif/.
+        if [ "${1:-}" = "espressif" ]; then
+            idf.py -B build_espressif -D "SDKCONFIG=build_espressif/sdkconfig" -D KIT_ESPRESSIF=1 -p "$PORT" flash
+        else
+            idf.py -p "$PORT" flash
+        fi
+        python "$ROOT/tools/integration.py" "$PORT"
+        ;;
+
+    test)
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        idf.py -p "$PORT" flash
+        python "$ROOT/tools/wait_tests.py" "$PORT" "${1:-300}"
+        ;;
+
+    size|size-detail)
+        exec "$ROOT/analyze.sh" "$APP_DIR" "$CMD"
+        ;;
+
+    debug)
+        debug_args
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        idf.py "${DEBUG_ARGS[@]}" build
+        if ! grep -q '^CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME=y' build_debug/sdkconfig; then
+            fail "GDB support is not in this build. Add 'diag' (or 'esp_gdbstub') to PRIV_REQUIRES in $APP_DIR/main/CMakeLists.txt, then run: ./run.sh $APP clean"
+        fi
+        echo "In the monitor: Ctrl+C opens GDB, Ctrl+] exits. GDB commands: ./run.sh $APP tasks-help"
+        idf.py "${DEBUG_ARGS[@]}" -p "$PORT" flash monitor
+        ;;
+    gdb)
+        debug_args
+        ELF="$(find_elf build_debug)" || fail "No debug build. Run first: ./run.sh $APP debug"
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        # Ctrl+C (0x03) on the serial line makes the running program enter its GDB stub.
+        python -c "
+import serial, sys, time
+s = serial.Serial()
+s.port, s.baudrate, s.dtr, s.rts = sys.argv[1], 115200, False, False
+s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
+        xtensa-esp32-elf-gdb -ex "set serial baud 115200" -ex "target remote $PORT" "$ELF"
+        ;;
+    decode)
+        [ $# -ge 1 ] || fail "Give the addresses from the crash, e.g.: ./run.sh $APP decode 0x400d1234 0x400d5678"
+        ELF="$(find_elf build build_debug)" || fail "No build found. Run: ./run.sh $APP build"
+        echo "Using $ELF"
+        xtensa-esp32-elf-addr2line -pfiaC -e "$ELF" "$@"
+        ;;
+
+    erase)
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        printf 'Erase ALL flash on %s (app, settings, stored files)? [y/N] ' "$PORT"
+        read -r answer
+        [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
+        idf.py -p "$PORT" erase-flash
+        ;;
+
+    wifi-set)
+        FILE="${1:-$ROOT/wifi-cred.txt}"
+        [ -f "$FILE" ] || fail "No credentials file at $FILE. Create it with two lines:
+  WIFI SSID: <network name>
+  WIFI password: <password>"
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        idf.py -p "$PORT" flash
+        python "$ROOT/tools/board_setup.py" "$PORT" --wifi "$FILE" \
+            --wait "WIFI CONNECTED" --wait "WIFI NOT CONNECTED"
+        ;;
+    set)
+        [ $# -ge 2 ] || fail "Usage: ./run.sh $APP set KEY VALUE"
+        KEY="$1"; shift
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        python "$ROOT/tools/board_setup.py" "$PORT" --set "$KEY=$*"
+        ;;
+    set-host)
+        # Tell the board this computer's address (setting echo.host), for 05_tcp_echo.
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
+        echo "This computer is $HOST_IP"
+        python "$ROOT/tools/board_setup.py" "$PORT" --set "echo.host=$HOST_IP"
+        ;;
+    echo-server)
+        python "$ROOT/tools/echo_server.py" "$@"
+        ;;
+    test-server)
+        python "$ROOT/tools/test_server.py" "$@"
+        ;;
+    certs)
+        python "$ROOT/tools/make_certs.py" "$@"
+        ;;
+
+    erase-data)
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        [ -f build/partition_table/partition-table.bin ] || fail "Build first: ./run.sh $APP build"
+        printf 'Erase the stored files and settings (app_data partition) on %s? [y/N] ' "$PORT"
+        read -r answer
+        [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
+        python "$IDF_PATH/components/partition_table/parttool.py" -p "$PORT" \
+            --partition-table-file build/partition_table/partition-table.bin \
+            erase_partition --partition-name app_data
+        ;;
+
+    *) usage; fail "Unknown command '$CMD'" ;;
+esac

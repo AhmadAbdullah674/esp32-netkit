@@ -1,0 +1,2 @@
+# Lets diag list every task with its stack headroom.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y

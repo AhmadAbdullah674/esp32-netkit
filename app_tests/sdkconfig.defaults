@@ -1,0 +1,13 @@
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+# Tests run in the main task.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# A closed TCP connection is remembered for 2 x this time (normally 2 x 60 s).
+# Shortened so the leak test can tell that wait apart from a real leak.
+CONFIG_LWIP_TCP_MSL=1000
+# The loopback interface (127.0.0.1) drops packets once 8 are waiting, which
+# stalls the tests that send bursts to a server on this same board for
+# seconds at a time. 0 removes the limit. Only loopback is affected.
+CONFIG_LWIP_LOOPBACK_MAX_PBUFS=0
+# The loopback tests hold many connections at once, and both ends of each
+# are sockets on this board (ESP-IDF's default is 10).
+CONFIG_LWIP_MAX_SOCKETS=16

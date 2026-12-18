@@ -1,0 +1,62 @@
+# Shared project setup. Include it before ESP-IDF's project.cmake:
+#
+#   include(../../tools/kit.cmake)
+#   include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+#
+# It adds the repo's components, the third-party ones in third_party/,
+# and stacks the configuration defaults:
+#   1. tools/sdkconfig.kit                    (every app, every board)
+#   2. boards/<BOARD>/sdkconfig.defaults      (flash size, partition table)
+#   3. <app>/sdkconfig.defaults               (if present)
+#   4. tools/sdkconfig.debug                  (only with -D KIT_DEBUG=1, see run.sh debug)
+#   5. tools/sdkconfig.espressif              (only with -D KIT_ESPRESSIF=1, see run.sh integration)
+# Later files win. Defaults only apply when sdkconfig is created: after
+# changing them, delete the app's sdkconfig (./run.sh <app> clean).
+#
+# Choose a board with -D BOARD=<name>; the default is devkit_v1.
+
+get_filename_component(KIT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+
+set(EXTRA_COMPONENT_DIRS "${KIT_ROOT}/components")
+
+# Third-party components fetched by setup.sh at pinned versions (see setup.sh).
+# They are used from disk; nothing is downloaded during a build.
+set(KIT_THIRD_PARTY littlefs)
+foreach(_kit_dep ${KIT_THIRD_PARTY})
+    if(NOT EXISTS "${KIT_ROOT}/third_party/${_kit_dep}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "third_party/${_kit_dep} is missing. Run ./setup.sh from ${KIT_ROOT} to fetch it.")
+    endif()
+    list(APPEND EXTRA_COMPONENT_DIRS "${KIT_ROOT}/third_party/${_kit_dep}")
+endforeach()
+
+if(NOT BOARD)
+    set(BOARD "devkit_v1")
+endif()
+set(KIT_BOARD_DIR "${KIT_ROOT}/boards/${BOARD}")
+if(NOT EXISTS "${KIT_BOARD_DIR}/sdkconfig.defaults")
+    message(FATAL_ERROR "Unknown board '${BOARD}': no ${KIT_BOARD_DIR}/sdkconfig.defaults")
+endif()
+
+set(_kit_defaults "${KIT_ROOT}/tools/sdkconfig.kit" "${KIT_BOARD_DIR}/sdkconfig.defaults")
+
+# The partition table path must be absolute, because apps sit at different depths.
+if(EXISTS "${KIT_BOARD_DIR}/partitions.csv")
+    set(_kit_generated "${CMAKE_BINARY_DIR}/kit_board.defaults")
+    file(WRITE "${_kit_generated}"
+         "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"${KIT_BOARD_DIR}/partitions.csv\"\n")
+    list(APPEND _kit_defaults "${_kit_generated}")
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/sdkconfig.defaults")
+    list(APPEND _kit_defaults "${CMAKE_SOURCE_DIR}/sdkconfig.defaults")
+endif()
+
+if(KIT_DEBUG)
+    list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.debug")
+endif()
+if(KIT_ESPRESSIF)
+    list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.espressif")
+endif()
+
+set(SDKCONFIG_DEFAULTS "${_kit_defaults}")

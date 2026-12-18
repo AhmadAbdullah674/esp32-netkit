@@ -1,0 +1,32 @@
+# ESP-IDF framework clone (v6.0) - large, managed separately
+esp-idf/
+
+# Build output
+build/
+*.log
+sdkconfig.old
+managed_components/
+
+# macOS
+.DS_Store
+
+# Local tool links created by setup.sh
+.tools/
+build_debug/
+build_espressif/
+build_*/
+.size_snapshots/
+
+# Generated from sdkconfig.defaults (board + app); not edited by hand
+sdkconfig
+
+# Third-party components fetched by setup.sh
+third_party/
+
+# Local Wi-Fi credentials for testing; never commit
+wifi-cred.txt
+
+__pycache__/
+
+# Test certificates and their private keys (tools/make_certs.py); never commit
+certs/

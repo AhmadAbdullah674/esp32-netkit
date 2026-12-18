@@ -1,0 +1,49 @@
+menu "Kit: HTTP server (net_http_server)"
+
+    choice NET_HTTP_SERVER_IMPL
+        prompt "Implementation behind http_server_start(), http_req_*() and http_reply*()"
+        default NET_HTTP_SERVER_IMPL_KIT
+        help
+            The calls in net_http_server.h are the same either way.
+
+        config NET_HTTP_SERVER_IMPL_KIT
+            bool "This repo's own (hand-written, about 4 KB)"
+            help
+                Small. One task per connection; uses net_tls for https://.
+
+        config NET_HTTP_SERVER_IMPL_ESPRESSIF
+            bool "Espressif's esp_http_server and esp_https_server"
+            select HTTPD_WS_SUPPORT
+            help
+                ESP-IDF's HTTP server, with its own TLS layer (esp-tls) and
+                parser (http_parser). It accepts the connections and reads
+                the requests; each request then runs in a task of its own,
+                so handlers may block as net_http_server.h says. WebSocket:
+                Espressif's server answers the handshake, the frames are
+                read and written by net_ws in both cases.
+
+                Differences from the calls' description:
+                - Each server opens 3 sockets for itself. Raise
+                  CONFIG_LWIP_MAX_SOCKETS (default 10) to fit the servers
+                  and their connections.
+                - An idle connection is kept until the client closes it,
+                  not for timeout_ms. When max_connections are open, new
+                  clients wait.
+                - All TLS handshakes run one after another in the server's
+                  task. New requests on other connections wait meanwhile.
+                - The certificate is always the files certs/server.pem and
+                  certs/server.key in storage
+                  (net_tls_set_server_cert_pem() has no effect).
+                - A WebSocket request to an address without a handler, or
+                  whose handler does not call http_req_websocket(), is
+                  accepted (101) and then closed.
+                - Read request headers before replying: http_reply()
+                  discards them.
+                - Bad requests are answered by Espressif's server with its
+                  own texts, and it prints log lines of its own.
+                - timeout_ms is rounded up to whole seconds.
+                - CONFIG_HTTPD_QUEUE_WORK_BLOCKING must stay off.
+
+    endchoice
+
+endmenu

@@ -1,0 +1,21 @@
+# Debug overlay, added on top of an app's sdkconfig.defaults by "./run.sh <app> debug".
+# Built into build_debug/, so the normal build in build/ is left alone.
+
+# GDB over the serial cable (no JTAG probe needed):
+#  - in the monitor, Ctrl+C stops the running program and opens GDB
+#  - a crash also opens GDB instead of rebooting
+CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME=y
+CONFIG_ESP_SYSTEM_PANIC_GDBSTUB=y
+CONFIG_ESP_GDBSTUB_SUPPORT_TASKS=y
+
+# -Og: variables and line numbers stay accurate when stepping.
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=y
+
+# Catch memory bugs early.
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+CONFIG_HEAP_POISONING_LIGHT=y
+
+# Per-task list for diag.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
