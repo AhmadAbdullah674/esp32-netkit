@@ -40,6 +40,13 @@ void diag_print(void)
 #endif
 }
 
+void diag_get_heap(diag_heap_t *heap)
+{
+    heap->free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    heap->lowest = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
+    heap->largest_block = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+}
+
 static void diag_task(void *arg)
 {
     (void)arg;

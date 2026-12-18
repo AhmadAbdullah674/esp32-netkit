@@ -20,6 +20,15 @@ extern "C" {
 /* Print the statistics once, now. */
 void diag_print(void);
 
+/* The heap figures as numbers, in bytes. */
+typedef struct {
+    uint32_t free;              /* now */
+    uint32_t lowest;            /* the least there has been since start-up */
+    uint32_t largest_block;     /* the biggest single piece that could be allocated now */
+} diag_heap_t;
+
+void diag_get_heap(diag_heap_t *heap);
+
 /* Print the statistics every period_ms from a low-priority background task.
  * Returns false if the task could not be started or is already running. */
 bool diag_start(uint32_t period_ms);

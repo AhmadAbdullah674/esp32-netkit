@@ -36,6 +36,14 @@ Board settings (the app must call net_provision_serial)
   set KEY VALUE    store a setting on the board
   set-host         store this computer's address as echo.host (for 05_tcp_echo)
   echo-server      run the TCP/UDP echo server on this computer (port 7777)
+  frame-server [--source S] [--size WxH] [--fps N]
+               make video frames on this computer with ffmpeg and hand them to
+               camera_streamer (port 8090; see tools/frame_server.py)
+  set-source [SRC] store where camera_streamer gets its frames (setting video.src):
+               this computer's frame server (default), "pattern" or "camera"
+  video-check [SECONDS] [frame-server options]
+               run the frame server, record the board's stream and compare every
+               picture with the frames handed out; exit code 0 = the same
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
                (ports 7781 to 7785; see tools/test_server.py)
   certs            make the test certificates in certs/ if they are missing
@@ -265,6 +273,33 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         ;;
     echo-server)
         python "$ROOT/tools/echo_server.py" "$@"
+        ;;
+    frame-server)
+        # Video frames for camera_streamer, made here with ffmpeg.
+        python "$ROOT/tools/frame_server.py" "$@"
+        ;;
+    set-source)
+        # Tell the board where its video frames come from (setting video.src):
+        # this computer's frame server by default, or "pattern", "camera", or a URL.
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        SRC="${1:-}"
+        if [ -z "$SRC" ]; then
+            HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
+            SRC="http://$HOST_IP:8090"
+        fi
+        echo "Frames come from: $SRC"
+        python "$ROOT/tools/board_setup.py" "$PORT" --set "video.src=$SRC"
+        ;;
+    video-check)
+        # The whole video path with this computer at both ends: frames go to the
+        # board, the board's stream comes back and is compared with them.
+        RECORD_S=20
+        case "${1:-}" in
+            ''|*[!0-9]*) ;;
+            *) RECORD_S="$1"; shift ;;
+        esac
+        python "$ROOT/tools/frame_server.py" --check "$RECORD_S" "$@"
         ;;
     test-server)
         python "$ROOT/tools/test_server.py" "$@"

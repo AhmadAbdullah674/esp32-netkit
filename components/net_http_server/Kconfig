@@ -42,6 +42,8 @@ menu "Kit: HTTP server (net_http_server)"
                 - Bad requests are answered by Espressif's server with its
                   own texts, and it prints log lines of its own.
                 - timeout_ms is rounded up to whole seconds.
+                - A reply begun with HTTP_LENGTH_UNTIL_CLOSE is sent in
+                  chunks, like one of unknown length.
                 - CONFIG_HTTPD_QUEUE_WORK_BLOCKING must stay off.
 
     endchoice

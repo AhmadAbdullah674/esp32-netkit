@@ -169,8 +169,8 @@ static size_t build_head(http_req_t *r, char *head, size_t cap, int status, cons
     r->reply_chunked = false;
     r->reply_left = no_body ? 0 : content_length;
     if (content_length < 0 && !no_body) {
-        if (r->http_1_0) {
-            r->keep_alive = false;      /* HTTP/1.0: the body ends where the connection ends */
+        if (r->http_1_0 || content_length == HTTP_LENGTH_UNTIL_CLOSE) {
+            r->keep_alive = false;      /* the body ends where the connection ends */
         } else {
             r->reply_chunked = true;
         }

@@ -143,8 +143,12 @@ bool http_reply_text(http_req_t *req, int status, const char *text);
  *
  * The reply ends when the handler returns.
  * headers: extra header lines, each ending in "\r\n", or NULL.
- * content_length: the total body length if known, else -1.
+ * content_length: the total body length if known, else -1. Or
+ * HTTP_LENGTH_UNTIL_CLOSE for a body without an end in sight (a live
+ * stream): it is sent as it is, and the connection closes after it.
  */
+#define HTTP_LENGTH_UNTIL_CLOSE  (-2L)
+
 bool http_reply_begin(http_req_t *req, int status, const char *content_type,
                       const char *headers, long content_length);
 bool http_reply_write(http_req_t *req, const void *data, size_t len);
