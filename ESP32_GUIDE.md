@@ -104,8 +104,10 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Run the on-device tests, exit code 0 = pass | `./run.sh app_tests test` |
 | Store Wi-Fi name and password on the board from `wifi-cred.txt` | `./run.sh 04_wifi wifi-set` |
 | Store any setting on the board | `./run.sh 05_tcp_echo set KEY VALUE` |
-| Store this computer's address on the board (`echo.host`) | `./run.sh 05_tcp_echo set-host` |
+| Store this computer's address on the board (`echo.host`, `test.host`) | `./run.sh 05_tcp_echo set-host` |
+| Copy a file from this computer into the board's storage | `./run.sh 06_https_get put-file certs/root_ca.pem certs/root_ca.pem` |
 | Run the TCP/UDP echo server on this computer | `./run.sh 05_tcp_echo echo-server` |
+| Run the HTTP/HTTPS/WebSocket test server on this computer | `./run.sh 06_https_get test-server` |
 | Run the integration tests (board against this computer) | `./run.sh integration` |
 | Edit configuration | `./run.sh 02_tasks menuconfig` |
 | Delete build output | `./run.sh 02_tasks clean` |
@@ -434,6 +436,16 @@ python tools/make_certs.py --force   # new root as well; rebuild the test firmwa
 
 To use TLS in your own app, the board needs the root certificate of the server it talks to as `certs/root_ca.pem` in storage (`storage_write(STORAGE_PATH_ROOT_CA, pem, strlen(pem))`), and the clock set (`net_time_sync(10000)`) after Wi-Fi connects.
 
+To put a certificate on the board from the computer, use `put-file` (the app on the board must call `net_provision_serial`; close the monitor first):
+
+```bash
+./run.sh 06_https_get put-file certs/root_ca.pem certs/root_ca.pem     # the root the board trusts as a client
+./run.sh 08_http_server put-file certs/board.pem certs/server.pem      # the board's own certificate, as a server
+./run.sh 08_http_server put-file certs/board.key certs/server.key      # and its key
+```
+
+The first name is the file on the computer (looked for where the command is typed, then in the repo root), the second its name in the board's storage. Files up to 16 KB. The content is checked with a CRC-32 and written in one step; it is not echoed on the console.
+
 ### Video: `camera_streamer` without a camera
 
 `camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `camera_streamer/README.md`). Without a camera, the frames come from the board's own test pattern or from this computer:
@@ -464,8 +476,22 @@ Apps that use Wi-Fi offer a setup prompt for 3 seconds after reset. Press Enter 
 setup> wifi                     enter the Wi-Fi name and password
 setup> set echo.host 192.168.x.x
 setup> mac private              private | random | factory | aa:bb:cc:dd:ee:ff
+setup> put NAME SIZE CRC        store a file; sent by ./run.sh <app> put-file LOCAL NAME
 setup>                          (empty line) continue booting
 ```
+
+`put` is meant for a program, not for typing: after the command the board asks for the content at `data> ` prompts, as lines of hex digits (two for each byte, at most 64 bytes in a line), and answers `saved NAME (SIZE bytes)` or `not saved: <why>`. `CRC` is the CRC-32 of the content in hex. `tools/board_setup.py --put LOCAL NAME` does all of it.
+
+### Network examples
+
+| Example | Shows | On the computer |
+|---|---|---|
+| `05_tcp_echo` | TCP and UDP with `net_socket` | `./run.sh 05_tcp_echo echo-server` |
+| `06_https_get` | HTTP and HTTPS requests with `net_http` | `./run.sh 06_https_get test-server` |
+| `07_websocket` | a WebSocket that stays open, text and binary, with `net_ws` | `./run.sh 07_websocket test-server` |
+| `08_http_server` | the board as HTTP, HTTPS and WebSocket server with `net_http_server` | a browser or `curl` |
+
+Each has a README with the commands and the output to expect. 05 to 07 need this computer's address on the board (`set-host`); 06 and 07 also need the test root certificate (`put-file certs/root_ca.pem certs/root_ca.pem`).
 
 ---
 

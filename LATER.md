@@ -51,8 +51,8 @@ Test tooling:
 
 - Twice the computer lost a stretch of serial output during a run (once 64 bytes of 0xFF in place of text, once several seconds of lines including `SERVER TEST READY`, which made the server test time out). The heap check on the board passes. Cause not found; a rerun passes. Worth trying a lower rate than the flashing speed, another cable, or reading the result over the network.
 
-- Examples `06_https_get`, `07_websocket`, `08_http_server` with READMEs.
-- A setup-prompt command and `./run.sh <app> put-file` to copy a certificate from the computer into the board's storage.
+- Setup prompt: a command to remove a setting or a file (today a value can only be replaced), and files larger than 16 KB for `put` (it holds the whole file in memory until the CRC is checked).
+- `08_http_server`: the page was checked with a script, not yet in a browser on a phone; a browser does not trust the test root, so `https://` shows a warning there.
 - Trim the mbedTLS configuration (about 162 KB of flash now): only the cipher suites and curves in use, no TLS server unless the app serves HTTPS. Report the sizes before and after.
 - TLS handshake takes 2.2 s (ECDHE-ECDSA P-256 in software). Try session resumption for reconnects, and measure RSA with the hardware accelerator.
 - TLS 1.3, client certificates (mutual TLS) from `certs/client.pem` and `certs/client.key`.
