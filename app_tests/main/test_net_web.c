@@ -251,6 +251,100 @@ TEST_CASE("http: a reply of unknown length arrives whole", "[http]")
     TEST_ASSERT_TRUE_MESSAGE(same, "the body differs");
 }
 
+/* Send text to a server on this board over a bare TCP connection and collect
+ * what comes back, until the server closes the connection or wait_ms pass.
+ * Returns the byte count; reply gets a final 0. */
+static size_t raw_exchange(uint16_t port, const char *text, char *reply, size_t cap, uint32_t wait_ms,
+                           bool *closed)
+{
+    net_sock_t sock = net_tcp_connect("127.0.0.1", port, 2000);
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(NET_SOCK_INVALID, sock, net_last_error());
+    bool sent = text[0] == '\0' || net_tcp_send(sock, text, strlen(text), 2000);
+    size_t len = 0;
+    uint64_t until = osal_time_ms() + wait_ms;
+    *closed = false;
+    for (uint64_t now; sent && len < cap - 1 && (now = osal_time_ms()) < until;) {
+        int n = net_tcp_recv(sock, reply + len, cap - 1 - len, (uint32_t)(until - now));
+        if (n <= 0) {
+            *closed = n == NET_CLOSED;
+            break;
+        }
+        len += (size_t)n;
+    }
+    reply[len] = '\0';
+    net_close(sock);
+    TEST_ASSERT_TRUE_MESSAGE(sent, "could not send the request");
+    return len;
+}
+
+TEST_CASE("server: HEAD of a reply of unknown length sends the headers and nothing else", "[http]")
+{
+    need_http();
+    char reply[512];
+    bool closed;
+    /* Two requests on one connection. Whatever the first reply leaves behind
+     * would be read as the start of the second. */
+    size_t n = raw_exchange(HTTP_PORT,
+                            "HEAD /stream?n=3 HTTP/1.1\r\nHost: board\r\n\r\n"
+                            "GET / HTTP/1.1\r\nHost: board\r\nConnection: close\r\n\r\n",
+                            reply, sizeof(reply), 3000, &closed);
+    TEST_ASSERT_GREATER_THAN(0, n);
+    TEST_ASSERT_TRUE_MESSAGE(closed, "the server did not close after 'Connection: close'");
+    char *second = strstr(reply, "\r\n\r\n");
+    TEST_ASSERT_NOT_NULL(second);
+    second += 4;
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(reply, "Transfer-Encoding: chunked\r\n"), reply);
+    TEST_ASSERT_LESS_THAN_MESSAGE(second - reply, strstr(reply, "Transfer-Encoding") - reply, reply);
+    TEST_ASSERT_EQUAL_STRING_LEN_MESSAGE("HTTP/1.1 200", second, 12, "bytes follow the headers of a HEAD reply");
+    size_t hello = strlen(TEST_HELLO);
+    TEST_ASSERT_GREATER_THAN(hello, n);
+    TEST_ASSERT_EQUAL_STRING(TEST_HELLO, reply + n - hello);
+
+    /* The same through the client: no body, and the connection stays usable. */
+    char body[64];
+    http_response_t resp;
+    http_client_t *c = http_client_open(BASE, 5000);
+    TEST_ASSERT_NOT_NULL_MESSAGE(c, net_last_error());
+    const http_request_t head = { .method = "HEAD", .url = "/stream?n=3" };
+    TEST_ASSERT_TRUE_MESSAGE(http_client_request(c, &head, &resp), net_last_error());
+    TEST_ASSERT_EQUAL(200, resp.status);
+    TEST_ASSERT_EQUAL(-1, resp.content_length);
+    TEST_ASSERT_EQUAL(0, http_client_read_all(c, body, sizeof(body)));
+    const http_request_t next = { .url = "/" };
+    TEST_ASSERT_TRUE_MESSAGE(http_client_request(c, &next, &resp), net_last_error());
+    TEST_ASSERT_GREATER_THAN(0, http_client_read_all(c, body, sizeof(body)));
+    TEST_ASSERT_EQUAL_STRING(TEST_HELLO, body);
+    http_client_close(c);
+}
+
+TEST_CASE("server: half a request is answered with 408, silence with nothing", "[http]")
+{
+    TEST_ASSERT_TRUE(net_stack_init());
+    /* A server of its own, so the wait is half a second and not five. */
+    const http_server_config_t cfg = {
+        .routes = test_routes, .route_count = test_route_count, .port = 8081, .timeout_ms = 500,
+    };
+    http_server_t *server = http_server_start(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(server, net_last_error());
+
+    char half[160], silent[32];
+    bool half_closed, silent_closed;
+    uint64_t start = osal_time_ms();
+    size_t half_len = raw_exchange(8081, "GET / HTTP/1.1\r\nHost: boa", half, sizeof(half), 3000, &half_closed);
+    unsigned took = (unsigned)(osal_time_ms() - start);
+    size_t silent_len = raw_exchange(8081, "", silent, sizeof(silent), 3000, &silent_closed);
+    TEST_ASSERT_TRUE(http_server_stop(server));
+
+    printf("408 after %u ms\n", took);
+    TEST_ASSERT_GREATER_THAN(0, half_len);
+    TEST_ASSERT_EQUAL_STRING_LEN_MESSAGE("HTTP/1.1 408 Request Timeout\r\n", half, 30, half);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(half, "Connection: close\r\n"), half);
+    TEST_ASSERT_TRUE_MESSAGE(half_closed, "the connection stayed open after the 408");
+    TEST_ASSERT_UINT_WITHIN(400, 600, took);
+    TEST_ASSERT_EQUAL_MESSAGE(0, silent_len, "a connection that asked nothing got a reply");
+    TEST_ASSERT_TRUE_MESSAGE(silent_closed, "an idle connection was not closed");
+}
+
 /* Send size pattern bytes to path in pieces; with echo, read them back and compare. */
 static void upload_in_pieces(const char *base, const char *path, size_t size, bool echo)
 {
@@ -565,6 +659,56 @@ TEST_CASE("tls: refuses to connect when the checks cannot be made", "[tls]")
     TEST_ASSERT_EQUAL(HTTP_ERROR, http_get("http://127.0.0.1:8443/", body, sizeof(body), NULL));
     printf("http:// to a TLS port: %s\n", net_last_error());
     TEST_ASSERT_GREATER_THAN_MESSAGE(0, http_get(TLS_BASE "/", body, sizeof(body), NULL), net_last_error());
+}
+
+TEST_CASE("http: a full URL in a request may name another server", "[http][tls]")
+{
+    need_http();
+    need_https();
+    /* A third server, on the port a URL means when it gives none. */
+    const http_server_config_t cfg = { .routes = test_routes, .route_count = test_route_count };
+    http_server_t *web = http_server_start(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(web, net_last_error());
+
+    static const struct {
+        const char *url, *host;     /* the request, and the Host header the server must see */
+    } steps[] = {
+        { "/host",                        "127.0.0.1" },        /* a path: the server the client was opened for */
+        { BASE "/host",                   "127.0.0.1:8080" },   /* another port */
+        { "/host",                        "127.0.0.1:8080" },   /* a path now means that server */
+        { TLS_BASE "/host",               "127.0.0.1:8443" },   /* another scheme: TLS */
+        { "/host",                        "127.0.0.1:8443" },
+        { "http://127.0.0.1/host",        "127.0.0.1" },        /* and back */
+    };
+    char body[64];
+    http_response_t resp;
+    http_client_t *c = http_client_open("http://127.0.0.1", 5000);
+    bool ok = c != NULL;
+    const char *why = ok ? "" : net_last_error();
+    for (size_t i = 0; ok && i < sizeof(steps) / sizeof(steps[0]); i++) {
+        const http_request_t req = { .url = steps[i].url };
+        ok = http_client_request(c, &req, &resp) && http_client_read_all(c, body, sizeof(body)) >= 0;
+        if (!ok) {
+            why = net_last_error();
+        } else if (strcmp(body, steps[i].host) != 0) {
+            printf("step %u: Host was \"%s\", expected \"%s\"\n", (unsigned)i, body, steps[i].host);
+            why = "the request went out with the wrong Host header";
+            ok = false;
+        } else if (i == 2 || i == 4) {
+            /* Only the server last named has a connection, and it is the one from the step before. */
+            osal_sleep_ms(300);
+            int open = http_server_connection_count(web) + http_server_connection_count(s_http) +
+                       http_server_connection_count(s_https);
+            if (open != 1 || http_server_connection_count(i == 2 ? s_http : s_https) != 1) {
+                why = "connections to the servers left behind are still open, or a new one was made";
+                ok = false;
+            }
+        }
+    }
+    http_client_close(c);
+    bool stopped = http_server_stop(web);
+    TEST_ASSERT_TRUE_MESSAGE(ok, why);
+    TEST_ASSERT_TRUE(stopped);
 }
 
 /* ---- Housekeeping ------------------------------------------------------ */
