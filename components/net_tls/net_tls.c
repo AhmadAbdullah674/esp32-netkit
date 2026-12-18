@@ -22,6 +22,11 @@ struct net_tls {
     mbedtls_ssl_context ssl;
     net_sock_t sock;
     bool counted;           /* included in s_open_count */
+    /* Only for net_tls_open_alpn(): a configuration of its own, because
+     * the protocol name is part of the configuration, and the list mbedTLS
+     * keeps a pointer to. */
+    mbedtls_ssl_config *alpn_conf;
+    const char *alpn_list[2];
 };
 
 /* Shared by every connection, guarded by s_lock (held only briefly). */
@@ -310,6 +315,10 @@ static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client)
 static void destroy(net_tls_t *tls)
 {
     mbedtls_ssl_free(&tls->ssl);
+    if (tls->alpn_conf != NULL) {
+        mbedtls_ssl_config_free(tls->alpn_conf);
+        free(tls->alpn_conf);
+    }
     net_close(tls->sock);
     if (tls->counted) {
         osal_mutex_lock(s_lock, OSAL_WAIT_FOREVER);
@@ -334,7 +343,9 @@ static net_tls_t *handshake(net_tls_t *tls, const char *host, int64_t deadline)
      * first use, and count this session so they are not replaced under it. */
     osal_mutex_lock(s_lock, OSAL_WAIT_FOREVER);
     bool ok = (host != NULL) ? client_ready() : server_ready();
-    if (ok && (mbedtls_ssl_setup(&tls->ssl, host != NULL ? &s_conf : &s_srv_conf) != 0 ||
+    const mbedtls_ssl_config *conf = (tls->alpn_conf != NULL) ? tls->alpn_conf
+                                     : (host != NULL) ? &s_conf : &s_srv_conf;
+    if (ok && (mbedtls_ssl_setup(&tls->ssl, conf) != 0 ||
                (host != NULL && mbedtls_ssl_set_hostname(&tls->ssl, host) != 0))) {
         net_set_error("out of memory");
         ok = false;
@@ -400,6 +411,62 @@ net_tls_t *net_tls_open(const char *host, uint16_t port, uint32_t timeout_ms)
     }
     net_tls_t *tls = session_new(net_tcp_connect(host, port, timeout_ms));
     return (tls != NULL) ? handshake(tls, host, deadline) : NULL;
+}
+
+net_tls_t *net_tls_open_alpn(const char *host, uint16_t port, const char *protocol, uint32_t timeout_ms)
+{
+#if defined(MBEDTLS_SSL_ALPN)
+    int64_t deadline = now_ms() + timeout_ms;
+    if (host == NULL || protocol == NULL || protocol[0] == '\0') {
+        net_set_error("bad argument");
+        return NULL;
+    }
+    if (time(NULL) < EARLIEST_VALID_TIME) {
+        net_set_error("the clock is not set, so certificates cannot be checked (call net_time_sync)");
+        return NULL;
+    }
+    net_tls_t *tls = session_new(net_tcp_connect(host, port, timeout_ms));
+    if (tls == NULL) {
+        return NULL;
+    }
+    /* The same rules as the shared client configuration, plus the protocol.
+     * s_ca is filled in by handshake() before it is used. */
+    tls->alpn_list[0] = protocol;
+    tls->alpn_conf = malloc(sizeof(*tls->alpn_conf));
+    if (tls->alpn_conf == NULL) {
+        net_set_error("out of memory");
+        destroy(tls);
+        return NULL;
+    }
+    if (!config_init(tls->alpn_conf, MBEDTLS_SSL_IS_CLIENT)) {
+        free(tls->alpn_conf);       /* config_init() left nothing to free in it */
+        tls->alpn_conf = NULL;
+        destroy(tls);
+        return NULL;
+    }
+    mbedtls_ssl_conf_authmode(tls->alpn_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(tls->alpn_conf, &s_ca, NULL);
+    if (mbedtls_ssl_conf_alpn_protocols(tls->alpn_conf, tls->alpn_list) != 0) {
+        net_set_error("bad argument");
+        destroy(tls);
+        return NULL;
+    }
+
+    tls = handshake(tls, host, deadline);
+    if (tls != NULL) {
+        const char *chosen = mbedtls_ssl_get_alpn_protocol(&tls->ssl);
+        if (chosen == NULL || strcmp(chosen, protocol) != 0) {
+            net_set_errorf("the server does not speak %s on this port", protocol);
+            net_tls_close(tls);
+            return NULL;
+        }
+    }
+    return tls;
+#else
+    (void)host; (void)port; (void)protocol; (void)timeout_ms;
+    net_set_error("this build has no ALPN support (CONFIG_MBEDTLS_SSL_ALPN)");
+    return NULL;
+#endif
 }
 
 net_tls_t *net_tls_accept(net_sock_t sock, uint32_t timeout_ms)

@@ -55,6 +55,12 @@ bool net_tls_reload_ca(void);
  * name the certificate must be for. Returns NULL on failure. */
 net_tls_t *net_tls_open(const char *host, uint16_t port, uint32_t timeout_ms);
 
+/* The same, and also agree with the server on the protocol spoken inside
+ * the connection (ALPN), for example "h2" for HTTP/2. Fails if the server
+ * does not choose this protocol. protocol must stay valid while the
+ * connection is open: pass a string constant. */
+net_tls_t *net_tls_open_alpn(const char *host, uint16_t port, const char *protocol, uint32_t timeout_ms);
+
 /* ---- Server side: this device proves who it is ----------------------- */
 
 /*

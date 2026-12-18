@@ -22,6 +22,10 @@ typedef struct net_conn net_conn_t;
  * (see net_last_error()). */
 net_conn_t *net_conn_open(const char *host, uint16_t port, bool use_tls, uint32_t timeout_ms);
 
+/* A TLS connection on which the server agreed to speak the named protocol
+ * (ALPN), for example "h2" (see net_tls_open_alpn). */
+net_conn_t *net_conn_open_alpn(const char *host, uint16_t port, const char *protocol, uint32_t timeout_ms);
+
 /* Server side: wrap a connection from net_tcp_accept(); with use_tls also
  * do the server's TLS handshake (see net_tls_accept). The socket then
  * belongs to the result; on failure it is closed and NULL is returned. */

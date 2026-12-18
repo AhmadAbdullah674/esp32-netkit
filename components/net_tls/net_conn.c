@@ -29,6 +29,22 @@ net_conn_t *net_conn_open(const char *host, uint16_t port, bool use_tls, uint32_
     return conn;
 }
 
+net_conn_t *net_conn_open_alpn(const char *host, uint16_t port, const char *protocol, uint32_t timeout_ms)
+{
+    net_conn_t *conn = calloc(1, sizeof(*conn));
+    if (conn == NULL) {
+        net_set_error("out of memory");
+        return NULL;
+    }
+    conn->sock = NET_SOCK_INVALID;
+    conn->tls = net_tls_open_alpn(host, port, protocol, timeout_ms);
+    if (conn->tls == NULL) {
+        free(conn);
+        return NULL;
+    }
+    return conn;
+}
+
 net_conn_t *net_conn_accept(net_sock_t sock, bool use_tls, uint32_t timeout_ms)
 {
     net_conn_t *conn = calloc(1, sizeof(*conn));
