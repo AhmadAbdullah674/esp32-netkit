@@ -406,6 +406,17 @@ bool http_client_header(http_client_t *c, const char *name, char *value, size_t 
     return c != NULL && http_find_header(c->head, c->head_len + 2, name, value, cap);
 }
 
+/* Espressif's client does not keep the reply as it came: this is the copy
+ * made for http_client_header(), with "-" where the status line was. */
+const char *http_client_head(http_client_t *c, size_t *len)
+{
+    bool have = c != NULL && c->head_len > 3;
+    if (len != NULL) {
+        *len = have ? c->head_len + 2 : 0;
+    }
+    return have ? c->head : NULL;
+}
+
 int http_client_read(http_client_t *c, void *buf, size_t cap)
 {
     if (c == NULL || buf == NULL || cap == 0) {

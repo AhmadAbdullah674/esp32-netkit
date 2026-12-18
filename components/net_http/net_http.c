@@ -219,6 +219,7 @@ bool http_client_begin(http_client_t *c, const http_request_t *req)
     bool sends_length = req->body_len > 0 || strcmp(method, "POST") == 0 ||
                         strcmp(method, "PUT") == 0 || strcmp(method, "PATCH") == 0;
     bool own_connection_line = req->headers != NULL && has_header_line(req->headers, "Connection");
+    bool own_agent_line = req->headers != NULL && has_header_line(req->headers, "User-Agent");
 
     /* Request line and headers, built in buf. */
     size_t cap = sizeof(c->buf);
@@ -227,7 +228,7 @@ bool http_client_begin(http_client_t *c, const http_request_t *req)
         n += snprintf(c->buf + n, cap - (size_t)n, ":%u", c->port);
     }
     if (n > 0 && (size_t)n < cap) {
-        n += snprintf(c->buf + n, cap - (size_t)n, "\r\nUser-Agent: esp32-netkit\r\n");
+        n += snprintf(c->buf + n, cap - (size_t)n, "\r\n%s", own_agent_line ? "" : "User-Agent: esp32-netkit\r\n");
     }
     if (n > 0 && (size_t)n < cap && !own_connection_line) {
         n += snprintf(c->buf + n, cap - (size_t)n, "Connection: %s\r\n", c->one_shot ? "close" : "keep-alive");
@@ -396,6 +397,15 @@ bool http_client_request(http_client_t *c, const http_request_t *req, http_respo
 bool http_client_header(http_client_t *c, const char *name, char *value, size_t cap)
 {
     return c != NULL && http_find_header(c->buf, c->head_len, name, value, cap);
+}
+
+const char *http_client_head(http_client_t *c, size_t *len)
+{
+    bool have = c != NULL && c->head_len > 0;
+    if (len != NULL) {
+        *len = have ? c->head_len : 0;
+    }
+    return have ? c->buf : NULL;
 }
 
 int http_client_read(http_client_t *c, void *buf, size_t cap)

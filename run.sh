@@ -31,6 +31,11 @@ Everyday
                starts test servers here, flashes app_tests/integration, exits 0 on pass
   ./run.sh integration espressif
                the same, with Espressif's HTTP client behind the kit's calls
+  ./run.sh internet
+               tests against public web sites: HTTPS GET to google.com, printing the
+               reply headers and the sizes of headers and body. Stores the root
+               certificate app_tests/internet/root_ca.pem on the board first
+               (for another site: tools/site_root.py HOST --out that file)
 
 Board settings (the app must call net_provision_serial)
   set KEY VALUE    store a setting on the board
@@ -104,7 +109,7 @@ GDBHELP
 case "$1" in
     help|-h|--help) usage; exit 0 ;;
     list)
-        for d in "$ROOT"/examples/*/ "$ROOT"/app_tests/ "$ROOT"/app_tests/integration/; do
+        for d in "$ROOT"/examples/*/ "$ROOT"/camera_streamer/ "$ROOT"/app_tests/ "$ROOT"/app_tests/integration/ "$ROOT"/app_tests/internet/; do
             [ -f "$d/CMakeLists.txt" ] && echo "${d#"$ROOT"/}" | sed -e 's|^examples/||' -e 's|/$||'
         done
         exit 0 ;;
@@ -115,6 +120,9 @@ if [ "$1" = "integration" ] && [ $# -eq 1 ]; then
     set -- app_tests/integration integration
 elif [ "$1" = "integration" ] && [ "${2:-}" = "espressif" ]; then
     set -- app_tests/integration integration espressif
+elif [ "$1" = "internet" ] && [ $# -eq 1 ]; then
+    # "./run.sh internet" = the tests against public web sites.
+    set -- app_tests/internet internet
 fi
 
 APP="$1"
@@ -199,6 +207,15 @@ case "$CMD" in
             idf.py -p "$PORT" flash
         fi
         python "$ROOT/tools/integration.py" "$PORT"
+        ;;
+
+    internet)
+        # Tests against public web sites. The root certificate in the app's
+        # folder is stored on the board first.
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        idf.py -p "$PORT" flash
+        python "$ROOT/tools/internet.py" "$PORT" --root "$APP_DIR/root_ca.pem"
         ;;
 
     test)

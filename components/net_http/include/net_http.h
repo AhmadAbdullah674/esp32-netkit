@@ -58,7 +58,8 @@ typedef struct {
     const char *method;         /* NULL: "POST" if there is a body, else "GET" */
     const char *url;            /* full URL; with an open client, a path like "/data?x=1" is enough.
                                  * A full URL for another server makes the client connect there. */
-    const char *headers;        /* extra header lines, each ending in "\r\n"; NULL for none */
+    const char *headers;        /* extra header lines, each ending in "\r\n"; NULL for none.
+                                 * A User-Agent line here replaces the client's own. */
     const char *content_type;   /* of the body; NULL: "application/octet-stream" */
     const void *body;           /* request body; NULL with body_len > 0: send it with http_client_write() */
     size_t body_len;
@@ -103,6 +104,12 @@ int http_client_read_all(http_client_t *c, void *buf, size_t cap);
 /* Look up a header of the last reply, e.g. "Content-Type". Names are not
  * case-sensitive. False if absent or longer than cap - 1. */
 bool http_client_header(http_client_t *c, const char *name, char *value, size_t cap);
+
+/* The status line and all headers of the last reply as the server sent
+ * them, the empty line at their end included: *len bytes, with no final 0.
+ * They stay valid until the next request on this client. NULL (and *len
+ * 0) if there is no reply. */
+const char *http_client_head(http_client_t *c, size_t *len);
 
 /* NULL is ignored. */
 void http_client_close(http_client_t *c);

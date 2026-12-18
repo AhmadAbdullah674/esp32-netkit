@@ -17,6 +17,7 @@
 #include "h264_ipcm.h"
 #include "net_http.h"
 #include "net_http_server.h"
+#include "net_socket.h"
 #include "osal.h"
 #include "stream_http.h"
 #include "unity.h"
@@ -679,12 +680,13 @@ TEST_CASE("stream: a player gets the init segment, then a key picture, over HTTP
     TEST_ASSERT_NOT_NULL(src);
     TEST_ASSERT_NOT_NULL(sink);
     TEST_ASSERT_NOT_NULL(buf);
+    TEST_ASSERT_TRUE(net_stack_init());         /* 127.0.0.1 works without Wi-Fi */
     TEST_ASSERT_TRUE(h264_init(&h, W, H));
     const video_config_t cfg = { .src = src, .sink = sink, .skip = true };
     video_pipeline_t *video = video_pipeline_create(&cfg);
     TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
     http_server_t *server = http_server_start(&server_cfg);
-    TEST_ASSERT_NOT_NULL(server);
+    TEST_ASSERT_NOT_NULL_MESSAGE(server, net_last_error());
     s_run = true;
     s_running = true;
     TEST_ASSERT_NOT_NULL(osal_task_create("video_test", pipeline_task, video, 6144, 5, OSAL_CORE_ANY));

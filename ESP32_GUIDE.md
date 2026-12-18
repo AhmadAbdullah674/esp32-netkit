@@ -19,7 +19,8 @@ esp32-netkit/
 ├── tools/             # kit.cmake, debug config, script helpers
 ├── LATER.md           # deferred features
 ├── app_tests/         # on-device tests for the components
-│   └── integration/   # tests that need this computer as the other end
+│   ├── integration/   # tests that need this computer as the other end
+│   └── internet/      # tests against public web sites (HTTPS to google.com)
 ├── .python-version    # pyenv pin -> 3.12.16
 └── ESP32_GUIDE.md     # this file
 ```
@@ -380,6 +381,28 @@ python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad c
 python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
 ./run.sh app_tests test-server       # the same test server through run.sh
 ./run.sh app_tests certs             # make the test certificates if they are missing
+```
+
+### Internet tests
+
+`app_tests/internet/` holds tests against public web sites. The board fetches `https://google.com/` and `https://www.google.com/` and prints each reply's status line and headers and the sizes, as this does on a computer:
+
+```bash
+curl -s -o /dev/null -D - -w "headers: %{size_header} bytes\nbody:    %{size_download} bytes\n" https://google.com
+```
+
+```bash
+./run.sh internet
+```
+
+That flashes the board, stores the root certificate `app_tests/internet/root_ca.pem` on it (as `certs/root_ca.pem`, through the setup prompt) and waits for the result. The board accepts a site only if its certificate leads back to that root; the file in the repo is the one behind `google.com` (GTS Root R1). It replaces the root that was on the board; `./run.sh integration` puts the kit's test root back by itself.
+
+For another site, get its root from this computer's list of trusted roots:
+
+```bash
+. ./env.sh
+python tools/site_root.py example.org --out my_root.pem     # several host names give one file
+./run.sh <app> put-file my_root.pem certs/root_ca.pem
 ```
 
 ### Hand-written or Espressif's HTTP and WebSocket

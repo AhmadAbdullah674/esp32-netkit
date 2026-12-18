@@ -20,7 +20,10 @@ menu "Kit: HTTP client (net_http)"
                 the connection is made at the first request, not in
                 http_client_open(); the root certificate is always the file
                 certs/root_ca.pem in storage (net_tls_set_ca_pem() has no
-                effect); some failure texts are less exact.
+                effect); some failure texts are less exact;
+                http_client_head() gives the headers rebuilt from what
+                Espressif's parser reports (at most 768 bytes, "-" in place
+                of the status line), not the bytes the server sent.
 
     endchoice
 
