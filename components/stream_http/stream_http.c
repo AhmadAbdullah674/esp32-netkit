@@ -27,6 +27,7 @@ typedef struct {
 
 static osal_mutex_t s_lock;
 static slot_t s_slots[STREAM_HTTP_VIEWERS];
+static volatile int s_viewers;      /* slots waiting or live; changed under the lock, read without */
 static const uint8_t *s_init;       /* the stream's init segment */
 static size_t s_init_len;
 static bool s_key_wanted;
@@ -37,6 +38,7 @@ static void send(slot_t *slot, const uint8_t *data, size_t len)
 {
     if (!http_reply_write(slot->req, data, len)) {
         slot->state = SLOT_FAILED;
+        s_viewers--;
     }
 }
 
@@ -107,20 +109,11 @@ video_sink_t *stream_http_sink(void)
     return s_lock != NULL ? &sink : NULL;
 }
 
+/* Does not take the lock: that is held for as long as a picture takes to
+ * send, and a caller may be the one the picture is waiting for. */
 int stream_http_viewers(void)
 {
-    int count = 0;
-    if (s_lock == NULL) {
-        return 0;
-    }
-    osal_mutex_lock(s_lock, OSAL_WAIT_FOREVER);
-    for (int i = 0; i < STREAM_HTTP_VIEWERS; i++) {
-        if (s_slots[i].state == SLOT_WAITING || s_slots[i].state == SLOT_LIVE) {
-            count++;
-        }
-    }
-    osal_mutex_unlock(s_lock);
-    return count;
+    return s_viewers;
 }
 
 /* ---- The handler: one task per viewer ---------------------------------- */
@@ -150,6 +143,7 @@ void stream_http_handler(http_req_t *req, void *arg)
         http_reply_begin(req, 200, "video/mp4", "Cache-Control: no-store\r\n", HTTP_LENGTH_UNTIL_CLOSE)) {
         slot->req = req;
         slot->state = SLOT_WAITING;
+        s_viewers++;
         s_key_wanted = true;
     } else if (slot != NULL) {
         slot = NULL;            /* the viewer left before it began */
@@ -169,6 +163,9 @@ void stream_http_handler(http_req_t *req, void *arg)
         osal_sleep_ms(100);
     }
     osal_mutex_lock(s_lock, OSAL_WAIT_FOREVER);
+    if (slot->state != SLOT_FAILED) {
+        s_viewers--;            /* the server is stopping; a failed one was counted out already */
+    }
     slot->state = SLOT_FREE;
     slot->req = NULL;
     osal_mutex_unlock(s_lock);

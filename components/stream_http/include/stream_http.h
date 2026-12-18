@@ -45,7 +45,7 @@ video_sink_t *stream_http_sink(void);
 /* Route handler: the stream, for as long as the viewer stays. */
 void stream_http_handler(http_req_t *req, void *arg);
 
-/* Viewers connected right now. */
+/* Viewers connected right now. Never waits. */
 int stream_http_viewers(void);
 
 #ifdef __cplusplus

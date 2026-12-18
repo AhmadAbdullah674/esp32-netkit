@@ -257,13 +257,20 @@ TEST_CASE("h264: slice starts and the bits between macroblocks", "[video]")
     TEST_ASSERT_EQUAL(1, h264_mb_gap(&h, 0, false, out));
     TEST_ASSERT_EQUAL_HEX8(0x80, out[0]);
 
-    /* Every key picture has the same size, known beforehand. */
+    /* Every key picture has the same size, known beforehand: before the
+     * first picture, during a key picture, and during a picture of changes. */
     size_t slice = h264_key_slice_size(&h, 0);
     TEST_ASSERT_EQUAL(sizeof(key_row0) + MB_COLS * H264_MB_BYTES + (MB_COLS - 1) * 2 + 1, slice);
     size_t first = h264_key_picture_size(&h);
+    TEST_ASSERT_EQUAL(30951, first);
+    h264_t fresh;
+    TEST_ASSERT_TRUE(h264_init(&fresh, W, H));
+    TEST_ASSERT_EQUAL(first, h264_key_picture_size(&fresh));
     h264_begin_picture(&h, true);
     TEST_ASSERT_EQUAL(first, h264_key_picture_size(&h));
+    TEST_ASSERT_EQUAL(sizeof(key_row0), h264_slice_head(&h, 0, 0, true, out));  /* the second key picture's start is as long */
     h264_begin_picture(&h, false);
+    TEST_ASSERT_EQUAL(first, h264_key_picture_size(&h));
     h264_begin_picture(&h, true);
     TEST_ASSERT_EQUAL(first, h264_key_picture_size(&h));
 

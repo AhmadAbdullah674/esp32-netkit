@@ -211,11 +211,17 @@ size_t h264_mb_gap(const h264_t *h, unsigned skip_run, bool coded, uint8_t *out)
 
 size_t h264_key_slice_size(const h264_t *h, int row)
 {
+    /* As the writer is during a key picture, whatever it is writing now:
+     * the answer must not depend on when it is asked for. */
+    h264_t k = *h;
+    k.key = true;
+    k.frame_num = 0;
+    k.idr_id = 1;
     uint8_t tmp[H264_HEAD_MAX];
-    size_t head = h264_slice_head(h, row, 0, true, tmp);
-    size_t between = h264_mb_gap(h, 0, true, tmp);
-    size_t end = h264_mb_gap(h, 0, false, tmp);
-    return head + (size_t)h->mb_cols * H264_MB_BYTES + (size_t)(h->mb_cols - 1) * between + end;
+    size_t head = h264_slice_head(&k, row, 0, true, tmp);
+    size_t between = h264_mb_gap(&k, 0, true, tmp);
+    size_t end = h264_mb_gap(&k, 0, false, tmp);
+    return head + (size_t)k.mb_cols * H264_MB_BYTES + (size_t)(k.mb_cols - 1) * between + end;
 }
 
 size_t h264_key_picture_size(const h264_t *h)

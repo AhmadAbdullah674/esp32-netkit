@@ -84,9 +84,10 @@ size_t h264_slice_head(const h264_t *h, int row, unsigned skip_run, bool coded, 
  */
 size_t h264_mb_gap(const h264_t *h, unsigned skip_run, bool coded, uint8_t *out);
 
-/* Size of one slice of the key picture being written (the NAL unit,
- * without start code or length), and of all its slices together when each
- * is preceded by 4 bytes (a length or a start code). */
+/* Size of one slice of a key picture (the NAL unit, without start code or
+ * length), and of all its slices together when each is preceded by 4
+ * bytes (a length or a start code). Every key picture has this size; it
+ * may be asked for at any time after h264_init(). */
 size_t h264_key_slice_size(const h264_t *h, int row);
 size_t h264_key_picture_size(const h264_t *h);
 
