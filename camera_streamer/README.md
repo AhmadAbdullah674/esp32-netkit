@@ -58,14 +58,7 @@ The board fetches one frame per request (`GET /frame?after=N`, raw YUYV, the for
 ./run.sh camera_streamer video-check 20
 ```
 
-This runs the frame server, waits until the board fetches frames, records the board's stream for 20 seconds, decodes it with ffmpeg and compares every picture with the frames that were handed out. Nothing is compressed, so they must be the same, sample for sample.
-
-```
-Stream: h264,Constrained Baseline,160,120
-Pictures: 96 in 20 s (4.8 a second), 3 key pictures, 9421 bytes on average, 361 kbit/s
-Compared with the frames handed out: 96 the same, 0 not
-VIDEO CHECK PASSED
-```
+This runs the frame server, restarts the board and tells it to fetch its frames from this computer, records the board's stream for 20 seconds, decodes it with ffmpeg and compares every picture with the frames that were handed out. Nothing is compressed, so they must be the same, sample for sample.
 
 The tests that need no computer are in `app_tests` (`./run.sh app_tests test`, the ones named `video:`, `h264:`, `fmp4:`, `stream:`).
 
@@ -99,7 +92,7 @@ To send the stream somewhere else, write another sink (four functions) and give 
 | | 160 x 120 | 320 x 240 |
 |---|---|---|
 | Key picture | 31 KB | 116 KB |
-| Picture in which nothing changed | 72 bytes | 135 bytes |
+| Picture in which nothing changed | 72 bytes | 147 bytes |
 | Each changed square | 386 bytes | 386 bytes |
 | Frame in from the computer (YUYV) | 38 KB | 154 KB |
 | Pipeline memory | about 22 KB | about 31 KB |

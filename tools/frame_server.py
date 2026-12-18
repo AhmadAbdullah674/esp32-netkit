@@ -20,11 +20,17 @@ What the board asks for:
                              its number in the header X-Frame. Waits up to
                              a second for a new one; 204 if none came.
 
-With --check SECONDS this is also a test: once the board has fetched a
-frame, the board's stream (http://<board>:8080/stream.mp4) is recorded for
-that long and decoded with ffmpeg, and every picture is compared with the
-frames that were handed out. The video is not compressed, so they must be
-the same, sample for sample. Exit code 0 if they are.
+With --check SECONDS this is also a test: the board's stream
+(http://<board>:8080/stream.mp4) is recorded for that long and decoded
+with ffmpeg, and every picture is compared with the frames that were
+handed out. The video is not compressed, so they must be the same, sample
+for sample. Exit code 0 if they are.
+
+With --serial PORT as well, the board is prepared first: it is restarted,
+told through its setup prompt to fetch its frames here (setting
+video.src), and its address is read from the line "STREAM READY ..." that
+camera_streamer prints. Without it, the check starts when the board asks
+for its first frame, which it does only while somebody is watching.
 """
 
 import argparse
@@ -57,6 +63,7 @@ class Frames:
         self.sent_count = 0
         self.keep_sent = False
         self.board = None           # the board's address, once it has asked for a frame
+        self.announced = False
 
     def put(self, data):
         with self.cond:
@@ -158,6 +165,8 @@ def make_handler(frames, quiet):
                 number, data = got
                 if frames.board is None:
                     frames.board = self.client_address[0]
+                if not frames.announced:
+                    frames.announced = True
                     print('The board is fetching frames. Watch its stream:\n'
                           '  ffplay -fflags nobuffer http://%s:%d/stream.mp4' % (frames.board, BOARD_PORT),
                           flush=True)
@@ -173,9 +182,60 @@ def make_handler(frames, quiet):
     return Handler
 
 
+class BoardLog(threading.Thread):
+    """Keeps reading what the board prints, to show it if the check fails."""
+
+    def __init__(self, ser, text):
+        super().__init__(daemon=True)
+        self.ser, self.text, self.stop = ser, text, False
+
+    def run(self):
+        while not self.stop:
+            try:
+                self.text += self.ser.read(4096)
+            except OSError:
+                return
+
+    def last_lines(self, count):
+        lines = self.text.decode(errors='replace').replace('\r', '').split('\n')
+        return '\n'.join(line for line in lines[-count:] if line.strip())
+
+
+def prepare_board(port, source_url):
+    """Restart the board, store video.src through its setup prompt, and wait
+    until it says where its stream is. Returns (address, BoardLog) or (None, None)."""
+    import serial               # pyserial; in ESP-IDF's Python environment
+    import board_setup          # tools/board_setup.py
+
+    print('Restarting the board and telling it: frames come from %s' % source_url, flush=True)
+    ser = serial.Serial(port, 115200, timeout=0.2)
+    ok, session = board_setup.run_setup(ser, ['set video.src ' + source_url], None, 60, echo=False)
+    if not ok:
+        ser.close()
+        return None, None
+    text = session.buf[session.pos:]
+    marker = b'STREAM READY http://'
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        at = text.find(marker)
+        if at >= 0 and b'\n' in text[at:]:
+            address = text[at + len(marker):].split(b':')[0].decode()
+            log = BoardLog(ser, text)
+            log.start()
+            return address, log
+        if b'wifi-set' in text:         # camera_streamer's hint when it cannot join the network
+            break
+        text += ser.read(4096)
+    print('VIDEO CHECK FAILED: the board did not start its stream. It printed:\n'
+          + BoardLog(ser, text).last_lines(15))
+    ser.close()
+    return None, None
+
+
 def check_stream(frames, seconds):
     """Record the board's stream, decode it, compare with what was handed out."""
-    print('Waiting for the board to fetch a frame ...', flush=True)
+    if frames.board is None:
+        print('Waiting for the board to fetch a frame ...', flush=True)
     deadline = time.monotonic() + 120
     while frames.board is None:
         if time.monotonic() > deadline:
@@ -186,54 +246,63 @@ def check_stream(frames, seconds):
     with frames.cond:
         frames.keep_sent = True
     url = 'http://%s:%d/stream.mp4' % (frames.board, BOARD_PORT)
-    width, height = frames.width, frames.height
-    picture = width * height * 3 // 2
     print('Recording %s for %d s ...' % (url, seconds), flush=True)
     with tempfile.TemporaryDirectory() as tmp:
-        mp4, yuv = tmp + '/stream.mp4', tmp + '/stream.yuv'
-        # Step 1: the stream as the board sent it (-c copy: nothing is decoded yet).
-        got = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-                              '-i', url, '-t', str(seconds), '-c', 'copy', mp4],
-                             capture_output=True, text=True)
+        mp4 = tmp + '/stream.mp4'
+        # The stream as the board sent it (-c copy: nothing is decoded yet).
+        # -rw_timeout: give up when the board sends nothing for 10 s (in microseconds).
+        try:
+            got = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                                  '-rw_timeout', '10000000', '-i', url, '-t', str(seconds), '-c', 'copy', mp4],
+                                 capture_output=True, text=True, timeout=seconds + 60)
+        except subprocess.TimeoutExpired:
+            print('VIDEO CHECK FAILED: the stream did not deliver %d s of video within %d s.'
+                  % (seconds, seconds + 60))
+            return False
         if got.returncode != 0:
             print('VIDEO CHECK FAILED: could not read the stream:\n' + got.stderr.strip())
             return False
-        # Step 2: decode it. Any complaint from the decoder is a failure.
+        with frames.cond:
+            sent = dict(frames.sent)
+        return compare_recording(mp4, sent, frames.width, frames.height, seconds)
+
+
+def compare_recording(mp4, sent, width, height, seconds):
+    """Decode a recording of the board's stream and compare its pictures
+    with `sent` (hash of the expected picture -> frame number)."""
+    picture = width * height * 3 // 2
+    with tempfile.TemporaryDirectory() as tmp:
+        yuv = tmp + '/stream.yuv'
+        # Any complaint from the decoder is a failure.
         got = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-nostdin', '-y',
                               '-i', mp4, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', yuv],
                              capture_output=True, text=True)
         if got.returncode != 0 or got.stderr.strip():
             print('VIDEO CHECK FAILED: ffmpeg did not decode the stream cleanly:\n' + got.stderr.strip())
             return False
-        probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
-                                'stream=codec_name,profile,width,height:packet=flags,size',
-                                '-of', 'csv=p=0', mp4], capture_output=True, text=True)
-        lines = [line for line in probe.stdout.split('\n') if line]
-        packets = [line.split(',') for line in lines if line[:1].isdigit() and 'x' not in line and line.count(',') == 1]
-        keys = sum(1 for p in packets if p[1].startswith('K'))
-        sizes = [int(p[0]) for p in packets]
         with open(yuv, 'rb') as f:
             decoded = f.read()
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream=codec_name,profile,width,height', '-of', 'csv=p=0', mp4],
+                           capture_output=True, text=True)
+    stream_info = probe.stdout.strip()
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'packet=size,flags', '-of', 'csv=p=0', mp4], capture_output=True, text=True)
+    packets = [line.split(',') for line in probe.stdout.split('\n') if line.count(',') == 1]
+    sizes = [int(size) for size, _ in packets]
+    keys = sum(1 for _, flags in packets if flags.startswith('K'))
 
     count = len(decoded) // picture
-    exact, partial = 0, 0
-    with frames.cond:
-        sent = dict(frames.sent)
-    for i in range(count):
-        digest = hashlib.sha1(decoded[i * picture:(i + 1) * picture]).digest()
-        if digest in sent:
-            exact += 1
-        else:
-            partial += 1
-    stream_info = [line for line in lines if line.startswith('h264')]
-    print('Stream: %s' % (stream_info[0] if stream_info else 'unknown'))
+    same = sum(1 for i in range(count)
+               if hashlib.sha1(decoded[i * picture:(i + 1) * picture]).digest() in sent)
+    print('Stream: %s' % stream_info)
     if sizes:
         print('Pictures: %d in %d s (%.1f a second), %d key pictures, %d bytes on average, %.0f kbit/s'
               % (count, seconds, count / seconds, keys, sum(sizes) // len(sizes), sum(sizes) * 8 / seconds / 1000))
-    print('Compared with the frames handed out: %d the same, %d not' % (exact, partial))
+    print('Compared with the frames handed out: %d the same, %d not' % (same, count - same))
     # A picture can differ for a good reason: more changed than fits in a
     # picture of changes, and the rest follows in the next one. Not most of them.
-    ok = count >= 3 and exact >= count * 0.8
+    ok = count >= 3 and same >= count * 0.8 and stream_info.startswith('h264,')
     print('VIDEO CHECK %s' % ('PASSED' if ok else 'FAILED'))
     return ok
 
@@ -248,6 +317,8 @@ def main():
     parser.add_argument('--port', type=int, default=8090)
     parser.add_argument('--check', type=int, metavar='SECONDS', default=0,
                         help='record the board\'s stream for this long, compare it with the frames, then exit')
+    parser.add_argument('--serial', metavar='PORT',
+                        help='with --check: the board\'s serial port; restarts the board and stores video.src first')
     parser.add_argument('--verbose', action='store_true', help='print every request')
     args = parser.parse_args()
 
@@ -276,8 +347,15 @@ def main():
           % (args.source, width, height, args.fps, frames.size * args.fps * 8 // 1000, args.port), flush=True)
 
     ok = True
+    log = None
     try:
-        if args.check > 0:
+        if args.check > 0 and args.serial:
+            import echo_server      # tools/echo_server.py, for this computer's address
+            frames.board, log = prepare_board(args.serial, 'http://%s:%d' % (echo_server.local_ip(), args.port))
+            ok = frames.board is not None and check_stream(frames, args.check)
+            if log is not None and not ok:
+                print('The board printed last:\n' + log.last_lines(25))
+        elif args.check > 0:
             ok = check_stream(frames, args.check)
         else:
             while proc.poll() is None:

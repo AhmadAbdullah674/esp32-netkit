@@ -10,8 +10,10 @@ esp32-netkit/
 ├── esp-idf/           # ESP-IDF v6.0 clone (git-ignored)
 ├── setup.sh           # one-command install
 ├── env.sh             # source in every new terminal
-├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket
+├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket,
+│                      # net_http, net_ws, net_http_server, ...; video: frame_src, h264_ipcm, fmp4, video, stream_http
 ├── examples/          # 01_hello, 02_tasks, 03_storage, 04_wifi, 05_tcp_echo, ...
+├── camera_streamer/   # the video app: frames -> H.264 -> MP4 -> HTTP (see its README.md)
 ├── boards/devkit_v1/  # flash size and partition table for this board
 ├── third_party/       # pinned external components fetched by setup.sh (git-ignored)
 ├── tools/             # kit.cmake, debug config, script helpers
@@ -408,6 +410,28 @@ python tools/make_certs.py --force   # new root as well; rebuild the test firmwa
 `certs/` (git-ignored) holds one root certificate, `root_ca.pem`, used by both sides: the board trusts it when it connects to the computer's test servers, and the computer trusts it when it connects to the board. Signed by it: `board.pem` for the board's server (name `esp32.test`) and `server.pem` for the computer's servers, plus deliberately bad ones (`wrong_host`, `expired`, `wrong_issuer`) that the board must refuse. The test projects build the root and the board's certificate into the firmware. These are test certificates; the private keys lie unprotected next to them.
 
 To use TLS in your own app, the board needs the root certificate of the server it talks to as `certs/root_ca.pem` in storage (`storage_write(STORAGE_PATH_ROOT_CA, pem, strlen(pem))`), and the clock set (`net_time_sync(10000)`) after Wi-Fi connects.
+
+### Video: `camera_streamer` without a camera
+
+`camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `camera_streamer/README.md`). Without a camera, the frames come from the board's own test pattern or from this computer:
+
+```bash
+./run.sh camera_streamer flash                 # needs Wi-Fi credentials on the board (wifi-set)
+./run.sh camera_streamer set-source            # frames come from this computer (setting video.src)
+./run.sh camera_streamer frame-server          # ffmpeg makes them: test picture, 160x120, 5 a second
+ffplay -fflags nobuffer http://<board>:8080/stream.mp4
+
+./run.sh camera_streamer frame-server --source clip.mp4     # or a video file, or --source camera
+./run.sh camera_streamer set-source pattern    # back to the board's own test pattern
+```
+
+The whole path as one test, with this computer at both ends (it restarts the board, feeds it frames, records its stream, decodes it with ffmpeg and compares every picture with the frames handed out):
+
+```bash
+./run.sh camera_streamer video-check 20        # exit code 0 = every picture as sent
+```
+
+The video tests that need no computer are part of `app_tests` (`test_video.c`).
 
 ### Setup prompt on the board
 

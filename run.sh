@@ -42,8 +42,10 @@ Board settings (the app must call net_provision_serial)
   set-source [SRC] store where camera_streamer gets its frames (setting video.src):
                this computer's frame server (default), "pattern" or "camera"
   video-check [SECONDS] [frame-server options]
-               run the frame server, record the board's stream and compare every
-               picture with the frames handed out; exit code 0 = the same
+               the video path with this computer at both ends: restarts the board
+               (camera_streamer must be flashed), feeds it frames, records its
+               stream and compares every picture with the frames handed out;
+               exit code 0 = the same
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
                (ports 7781 to 7785; see tools/test_server.py)
   certs            make the test certificates in certs/ if they are missing
@@ -299,7 +301,9 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
             ''|*[!0-9]*) ;;
             *) RECORD_S="$1"; shift ;;
         esac
-        python "$ROOT/tools/frame_server.py" --check "$RECORD_S" "$@"
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        python "$ROOT/tools/frame_server.py" --check "$RECORD_S" --serial "$PORT" "$@"
         ;;
     test-server)
         python "$ROOT/tools/test_server.py" "$@"

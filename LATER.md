@@ -60,6 +60,16 @@ Test tooling:
 - WebSocket: send from one task while another receives (needs a lock around sending and an answer to whether mbedTLS allows it); answer pings that arrive in the middle of a streamed send.
 - HTTP server: request bodies sent with chunked encoding (now answered with 411); a limit on how long one client may hold a connection; passwords or client certificates.
 
+### Video (`camera_streamer`)
+- The camera driver: `components/frame_src/camera/` holds the place and a README with what it must provide. At 320 x 240 it has to hand over 16-line strips from the I2S DMA buffers.
+- A second sink next to `stream_http`, for example one that writes the stream to a file.
+- Viewers in a browser: Safari asks for byte ranges, which an endless stream cannot answer; Chrome plays the page at `/` only if its decoder accepts I_PCM. A page using Media Source Extensions would work in both.
+- A slow viewer slows every viewer, because pictures go straight from the pipeline to each connection. A small queue per viewer (dropping to the next key picture when it overflows) would separate them.
+- The stream over HTTPS (the kit's server can do TLS; about 28 KB of heap per viewer).
+- Changed squares are found with sums and a checksum per 16 x 16 square. With a real camera, tune `video.threshold` against sensor noise, and consider comparing 8 x 8 quarters.
+- 320 x 240 from the computer needs 154 KB per frame over Wi-Fi; send the computer's frames as 4:2:0 (a third smaller) or let the frame server send only changed strips, if that size is to be tested without a camera.
+- `tools/frame_server.py --source camera` (this computer's camera through ffmpeg's avfoundation input) is written but was not tried.
+
 ### Network tuning
 - Raise TCP upload speed above the 3 to 3.5 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts, `TCP_NODELAY`. Re-measure with `./run.sh integration`.
 - Find the cause of the one-off 5 s stall in the live TCP echo test.
