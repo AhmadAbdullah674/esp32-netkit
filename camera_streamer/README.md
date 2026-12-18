@@ -48,6 +48,8 @@ Other inputs:
 ./run.sh camera_streamer frame-server --size 320x240 --fps 3
 ```
 
+To see what the computer hands out, before the board has touched it, open `http://127.0.0.1:8090/preview.mjpeg` in VLC, ffplay or a browser while the frame server runs.
+
 Back to the board's own pattern: `./run.sh camera_streamer set-source pattern`.
 
 The board fetches one frame per request (`GET /frame?after=N`, raw YUYV, the format the OV2640 delivers) when it is ready for the next one. A board that is too slow gets fewer frames, never old ones.

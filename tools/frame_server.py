@@ -15,6 +15,8 @@ Tell the board where to fetch them:  ./run.sh camera_streamer set-source
 What the board asks for:
 
     GET /info            ->  width=160 height=120 fps=5 format=yuyv422
+    GET /preview.mjpeg   ->  for people, not for the board: the same frames
+                             as JPEG pictures; open it in VLC or a browser
     GET /frame?after=N   ->  the newest frame with a number above N: raw
                              YUYV bytes (Y0 U Y1 V for each two pixels),
                              its number in the header X-Frame. Waits up to
@@ -63,6 +65,8 @@ class Frames:
         self.sent = {}              # hash of the picture the board should make -> frame number
         self.sent_count = 0
         self.keep_sent = False
+        self.jpeg = b''             # the newest frame as a JPEG picture, for /preview.mjpeg
+        self.jpeg_number = 0
         self.board = None           # the board's address, once it has asked for a frame
         self.announced = False
 
@@ -121,12 +125,44 @@ def ffmpeg_command(source, width, height, fps):
     return head + ['-re', '-stream_loop', '-1', '-i', source] + out
 
 
-def read_frames(proc, frames):
+def preview_command(width, height, fps):
+    """A second ffmpeg: raw frames in, the same frames out as JPEG pictures."""
+    return ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'yuyv422',
+            '-video_size', '%dx%d' % (width, height), '-framerate', str(fps), '-i', '-',
+            '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '4', '-flush_packets', '1', '-']
+
+
+def read_jpegs(encoder, frames):
+    """Cut the encoder's output into pictures: each ends with the bytes FF D9."""
+    buf = b''
+    while True:
+        chunk = encoder.stdout.read1(65536)
+        if not chunk:
+            return
+        buf += chunk
+        while True:
+            end = buf.find(b'\xff\xd9')
+            if end < 0:
+                break
+            with frames.cond:
+                frames.jpeg = buf[:end + 2]
+                frames.jpeg_number += 1
+                frames.cond.notify_all()
+            buf = buf[end + 2:]
+
+
+def read_frames(proc, frames, encoder):
     while True:
         data = proc.stdout.read(frames.size)
         if len(data) < frames.size:
             break
         frames.put(data)
+        if encoder is not None:
+            try:
+                encoder.stdin.write(data)
+                encoder.stdin.flush()
+            except OSError:
+                encoder = None          # no preview; the board's frames go on
     with frames.cond:
         frames.ended = True
         frames.cond.notify_all()
@@ -136,6 +172,18 @@ def make_handler(frames, quiet):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'       # the board keeps one connection open
         wbufsize = 65536                    # headers and a frame leave in one piece
+
+        def handle(self):
+            try:
+                super().handle()
+            except OSError:
+                pass                    # the other side closed the connection
+
+        def finish(self):
+            try:
+                super().finish()
+            except OSError:
+                pass
 
         def setup(self):
             super().setup()
@@ -180,8 +228,34 @@ def make_handler(frames, quiet):
                           flush=True)
                 self.reply(200, data, 'application/octet-stream', [('X-Frame', str(number))])
                 frames.remember(number, data)
+            elif url.path == '/preview.mjpeg':
+                self.preview()
             else:
                 self.reply(404, b'not found\n')
+
+        def preview(self):
+            """What the board is given, for a person to look at: JPEG pictures
+            one after another (VLC, ffplay and browsers play this)."""
+            self.send_response(200)
+            self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=frame')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.close_connection = True
+            seen = 0
+            try:
+                while True:
+                    with frames.cond:
+                        while frames.jpeg_number == seen and not frames.ended:
+                            frames.cond.wait(1.0)
+                        if frames.jpeg_number == seen:
+                            return
+                        seen, jpeg = frames.jpeg_number, frames.jpeg
+                    self.wfile.write(b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n'
+                                     % len(jpeg) + jpeg + b'\r\n')
+                    self.wfile.flush()
+            except OSError:
+                pass                    # the viewer left
 
         def log_message(self, fmt, *args):
             if not quiet:
@@ -346,13 +420,18 @@ def main():
     frames = Frames(width, height, args.fps)
     proc = subprocess.Popen(ffmpeg_command(args.source, width, height, args.fps),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if args.check else None)
-    threading.Thread(target=read_frames, args=(proc, frames), daemon=True).start()
+    encoder = subprocess.Popen(preview_command(width, height, args.fps), stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    threading.Thread(target=read_jpegs, args=(encoder, frames), daemon=True).start()
+    threading.Thread(target=read_frames, args=(proc, frames, encoder), daemon=True).start()
 
     server = ThreadingHTTPServer(('0.0.0.0', args.port), make_handler(frames, not args.verbose))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print('Frame server: %s, %dx%d, %d frames a second (%d kbit/s), port %d. Ctrl+C stops it.'
           % (args.source, width, height, args.fps, frames.size * args.fps * 8 // 1000, args.port), flush=True)
+    print('What it hands out, to look at: http://127.0.0.1:%d/preview.mjpeg (VLC, ffplay or a browser)'
+          % args.port, flush=True)
 
     ok = True
     log = None
@@ -373,7 +452,13 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        proc.terminate()
+        for child in (proc, encoder):
+            child.terminate()
+        for child in (proc, encoder):
+            try:
+                child.wait(2)
+            except subprocess.TimeoutExpired:
+                child.kill()            # stuck writing into a pipe nobody reads
         server.shutdown()
     sys.exit(0 if ok else 1)
 
