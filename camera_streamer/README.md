@@ -20,8 +20,8 @@ Needs Wi-Fi credentials on the board (`./run.sh camera_streamer wifi-set`, once)
 ```
 
 ```
-video: test pattern, 160 x 120, 5 frames a second
 STREAM READY http://192.168.x.x:8080/stream.mp4
+video: test pattern, 160 x 120, 5 frames a second
 ```
 
 Watch it on a computer in the same network:
@@ -60,6 +60,20 @@ The board fetches one frame per request (`GET /frame?after=N`, raw YUYV, the for
 
 This runs the frame server, restarts the board and tells it to fetch its frames from this computer, records the board's stream for 20 seconds, decodes it with ffmpeg and compares every picture with the frames that were handed out. Nothing is compressed, so they must be the same, sample for sample.
 
+```
+Frame server: testsrc, 160x120, 5 frames a second (1536 kbit/s), port 8090. Ctrl+C stops it.
+Restarting the board and telling it: frames come from http://192.168.x.x:8090
+Recording http://192.168.x.x:8080/stream.mp4 for 20 s ...
+Stream: h264,Constrained Baseline,160,120
+Pictures: 94 in 20 s (4.7 a second), 2 key pictures, 8514 bytes on average, 317 kbit/s
+Compared with the frames handed out: 94 the same, 0 not
+VIDEO CHECK PASSED
+```
+
+A picture may differ for one good reason: more squares changed than a picture of changes has room for, so the rest follows in the next picture (a key picture). The check passes when at least 8 of 10 pictures are the same.
+
+Options of the frame server can follow the seconds, for example `video-check 20 --size 320x240 --fps 3` or `video-check 20 --source testsrc2`.
+
 The tests that need no computer are in `app_tests` (`./run.sh app_tests test`, the ones named `video:`, `h264:`, `fmp4:`, `stream:`).
 
 ## Settings
@@ -89,12 +103,25 @@ To send the stream somewhere else, write another sink (four functions) and give 
 
 ## Numbers
 
+Sizes follow from the format:
+
 | | 160 x 120 | 320 x 240 |
 |---|---|---|
 | Key picture | 31 KB | 116 KB |
 | Picture in which nothing changed | 72 bytes | 147 bytes |
-| Each changed square | 386 bytes | 386 bytes |
+| Each changed square | about 386 bytes | about 386 bytes |
 | Frame in from the computer (YUYV) | 38 KB | 154 KB |
-| Pipeline memory | about 22 KB | about 31 KB |
+| Squares that fit in a picture of changes (12 KB buffer) | 30 of 80 | 30 of 300 |
 
-At 5 pictures a second, key pictures only: 1.2 Mbit/s at 160 x 120 and 4.6 Mbit/s at 320 x 240. The board's Wi-Fi manages about 2 to 3 Mbit/s, so 320 x 240 depends on most of the picture standing still.
+Measured on the board (DevKit V1, one viewer on the same Wi-Fi, 20 seconds each, December 2026):
+
+| Frames from | Pictures a second | Key pictures | Average picture | Stream | Lowest free heap |
+|---|---|---|---|---|---|
+| the board's test pattern, 160 x 120 at 5 | 5.0 | 2 of 100 | 2.2 KB | 89 kbit/s | 158 KB |
+| the computer, `testsrc` 160 x 120 at 5 (a quarter of the squares change) | 4.9 | 2 of 98 | 8.5 KB | 332 kbit/s | 155 KB |
+| the computer, `testsrc2` 160 x 120 at 5 (everything changes) | 4.0 | 78 of 79 | 30.7 KB | 970 kbit/s | 149 KB |
+| the computer, `testsrc` 320 x 240 at 3 | 1.8 | 34 of 35 | 113 KB | 1.6 Mbit/s | 138 KB |
+
+With frames from the computer the Wi-Fi carries them twice, in as raw frames and out as video, so those rates are lower than a camera on the board would reach. The 320 x 240 run shows that a picture larger than the free memory goes through in strips; it is mostly key pictures there because 30 squares are a tenth of that picture.
+
+Free heap with the pipeline set up and nobody watching: 172 KB (175 KB with the board's own pattern). The video task had 3.6 KB of its 6 KB stack left at the lowest.

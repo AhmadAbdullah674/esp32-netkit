@@ -69,6 +69,10 @@ Test tooling:
 - Changed squares are found with sums and a checksum per 16 x 16 square. With a real camera, tune `video.threshold` against sensor noise, and consider comparing 8 x 8 quarters.
 - 320 x 240 from the computer needs 154 KB per frame over Wi-Fi; send the computer's frames as 4:2:0 (a third smaller) or let the frame server send only changed strips, if that size is to be tested without a camera.
 - `tools/frame_server.py --source camera` (this computer's camera through ffmpeg's avfoundation input) is written but was not tried.
+- The buffer for changed squares is 12 KB whatever the picture size: 30 squares, a tenth of a 320 x 240 picture, so that size falls back to key pictures often. Make it a setting, or size it from the picture and the heap that is free.
+- A viewer that leaves while the frame source delivers nothing keeps its place until the next picture is written (only a failed write shows that it has gone). With 2 places, two such viewers lock out new ones until frames come again.
+- Players were not tried by hand: the stream was checked with ffmpeg (recorded, decoded, compared). `ffplay`, VLC and the page at `/` in a browser still have to be looked at.
+- Internet tests: a test that a site signed by another root is refused (the refusal is tested against the computer's bad certificates in the integration tests, not against a public site).
 
 ### Network tuning
 - Raise TCP upload speed above the 3 to 3.5 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts, `TCP_NODELAY`. Re-measure with `./run.sh integration`.
