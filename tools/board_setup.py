@@ -2,20 +2,29 @@
 """Answer the setup prompts of a board running net_provision.
 
 Usage: board_setup.py PORT [--wifi FILE] [--set KEY=VALUE]... [--mac MODE]
-                           [--wait TEXT]... [--timeout SECONDS]
+                           [--put LOCAL NAME]... [--wait TEXT]... [--timeout SECONDS]
 
 --wifi FILE   two lines; the text before the colon is ignored:
                   WIFI SSID: my network
                   WIFI password: my password
               The password is never printed: the board echoes it as stars.
+--put LOCAL NAME
+              store the file LOCAL of this computer on the board as NAME, for
+              example a certificate: --put certs/root_ca.pem certs/root_ca.pem
+              Up to 16 KB. The content is never printed: the board does not
+              echo it.
 --wait TEXT   after setup, keep printing the board's output until one of the
               TEXTs appears. Exit code 0 if the first --wait text appeared.
 """
 import argparse
 import sys
 import time
+import zlib
 
 import serial
+
+PUT_MAX = 16384         # NET_PROVISION_PUT_MAX in components/net_provision
+PUT_LINE_BYTES = 64     # content bytes in one line of hex
 
 
 def read_credentials(path):
@@ -27,6 +36,22 @@ def read_credentials(path):
     if len(values) < 2:
         sys.exit(f'ERROR: {path} must hold two lines: the network name, then the password.')
     return values[0], values[1]
+
+
+def put_command(local, name):
+    """The setup-prompt command that stores the file local on the board as name,
+    with the lines of data the board then asks for."""
+    try:
+        with open(local, 'rb') as f:
+            data = f.read()
+    except OSError as e:
+        sys.exit(f'ERROR: cannot read {local}: {e.strerror}')
+    if not 0 < len(data) <= PUT_MAX:
+        sys.exit(f'ERROR: {local} has {len(data)} bytes; the board takes 1 to {PUT_MAX}.')
+    if not name or ' ' in name:
+        sys.exit(f'ERROR: the name on the board may not be empty or contain spaces, got {name!r}')
+    lines = [data[i:i + PUT_LINE_BYTES].hex() for i in range(0, len(data), PUT_LINE_BYTES)]
+    return f'put {name} {len(data)} {zlib.crc32(data):08x}', lines
 
 
 def reset_board(ser):
@@ -41,8 +66,10 @@ class SetupSession:
 
     def __init__(self, ser, commands, credentials=None):
         self.ser = ser
-        self.commands = list(commands)      # lines for the "setup> " prompt
+        self.commands = list(commands)      # lines for the "setup> " prompt; a file is (line, data lines)
         self.credentials = credentials
+        self.data = []                      # lines for the "data> " prompts of the file being sent
+        self.putting = False                # a file was offered and the board has not said "saved" yet
         self.buf = b''
         self.pos = 0
         self.done = False
@@ -73,9 +100,22 @@ class SetupSession:
         if self._seen(b'not saved'):
             self.error = 'the board rejected a value (see its message above).'
             return
+        if self._seen(b'data> '):
+            # One line for each prompt. With nothing left, an empty line: the board gives up.
+            self.ser.write((self.data.pop(0) if self.data else '').encode() + b'\n')
+        if self.putting and self._seen(b'saved '):
+            self.putting = False
         if self._seen(b'setup> '):
+            if self.putting:
+                self.error = ('the board did not take the file. Its app was built before "put" existed: '
+                              'flash it again (./run.sh <app> flash).')
+                return
             if self.commands:
-                self.ser.write(self.commands.pop(0).encode() + b'\n')
+                command = self.commands.pop(0)
+                if isinstance(command, tuple):
+                    command, self.data = command
+                    self.putting = True
+                self.ser.write(command.encode() + b'\n')
             else:
                 self.ser.write(b'\n')
                 self.done = True
@@ -107,6 +147,7 @@ def main() -> int:
     ap.add_argument('--wifi', metavar='FILE')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
     ap.add_argument('--mac', metavar='MODE')
+    ap.add_argument('--put', action='append', default=[], nargs=2, metavar=('LOCAL', 'NAME'))
     ap.add_argument('--wait', action='append', default=[], metavar='TEXT')
     ap.add_argument('--timeout', type=float, default=60)
     args = ap.parse_args()
@@ -122,6 +163,8 @@ def main() -> int:
         commands.append(f'set {key} {value}')
     if args.mac:
         commands.append(f'mac {args.mac}')
+    for local, name in args.put:
+        commands.append(put_command(local, name))
 
     with serial.Serial(args.port, 115200, timeout=0.2) as ser:
         ok, session = run_setup(ser, commands, credentials, args.timeout)

@@ -15,8 +15,10 @@ endif()
 # otherwise drop them because nothing calls them by name.
 idf_component_register(SRCS "app_tests_main.c" "test_osal.c" "test_storage.c" "test_net_socket.c" "test_net_wifi.c"
                             "test_net_web.c" "test_routes.c"
+                            "test_net_provision.c"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_socket
                                      net_time net_tls net_http net_ws net_http_server
+                                     net_provision
                        EMBED_TXTFILES "${certs}/root_ca.pem" "${certs}/board.pem" "${certs}/board.key"
                        WHOLE_ARCHIVE)
 

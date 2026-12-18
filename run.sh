@@ -34,7 +34,11 @@ Everyday
 
 Board settings (the app must call net_provision_serial)
   set KEY VALUE    store a setting on the board
-  set-host         store this computer's address as echo.host (for 05_tcp_echo)
+  set-host         store this computer's address on the board (settings echo.host
+               and test.host), for the examples that talk to this computer
+  put-file LOCAL NAME
+               store the file LOCAL on the board as NAME (up to 16 KB), e.g.
+               put-file certs/root_ca.pem certs/root_ca.pem
   echo-server      run the TCP/UDP echo server on this computer (port 7777)
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
                (ports 7781 to 7785; see tools/test_server.py)
@@ -162,6 +166,7 @@ find_elf() {
     return 1
 }
 
+START_DIR="$(pwd)"
 cd "$APP_DIR"
 
 case "$CMD" in
@@ -256,12 +261,25 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         python "$ROOT/tools/board_setup.py" "$PORT" --set "$KEY=$*"
         ;;
     set-host)
-        # Tell the board this computer's address (setting echo.host), for 05_tcp_echo.
+        # Tell the board this computer's address: echo.host for 05_tcp_echo,
+        # test.host for the examples that use tools/test_server.py.
         PORT="$(find_port)"
         check_port_free "$PORT"
         HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
         echo "This computer is $HOST_IP"
-        python "$ROOT/tools/board_setup.py" "$PORT" --set "echo.host=$HOST_IP"
+        python "$ROOT/tools/board_setup.py" "$PORT" --set "echo.host=$HOST_IP" --set "test.host=$HOST_IP"
+        ;;
+    put-file)
+        [ $# -eq 2 ] || fail "Usage: ./run.sh $APP put-file LOCAL NAME   (e.g. put-file certs/root_ca.pem certs/root_ca.pem)"
+        # LOCAL is looked for where the command was typed, then in the repo root.
+        case "$1" in
+            /*) LOCAL="$1" ;;
+            *)  LOCAL="$START_DIR/$1"; [ -f "$LOCAL" ] || LOCAL="$ROOT/$1" ;;
+        esac
+        [ -f "$LOCAL" ] || fail "No file at $1"
+        PORT="$(find_port)"
+        check_port_free "$PORT"
+        python "$ROOT/tools/board_setup.py" "$PORT" --put "$LOCAL" "$2"
         ;;
     echo-server)
         python "$ROOT/tools/echo_server.py" "$@"
