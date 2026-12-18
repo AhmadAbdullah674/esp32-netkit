@@ -11,12 +11,16 @@ esp32-netkit/
 ├── setup.sh           # one-command install
 ├── env.sh             # source in every new terminal
 ├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket,
-│                      # net_http, net_ws, net_http_server, ...; video: frame_src, h264_ipcm, fmp4, video, stream_http
-├── examples/          # 01_hello, 02_tasks, 03_storage, 04_wifi, 05_tcp_echo, ...
+│                      #   net_time, net_tls, net_http, net_ws, net_http_server, net_http2, net_grpc,
+│                      #   video (frame_src, h264_ipcm, fmp4, video, stream_http),
+│                      #   and how to build the libraries nghttp2 and nanopb
+├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf
 ├── camera_streamer/   # the video app: frames -> H.264 -> MP4 -> HTTP (see its README.md)
 ├── boards/devkit_v1/  # flash size and partition table for this board
-├── third_party/       # pinned external components fetched by setup.sh (git-ignored)
-├── tools/             # kit.cmake, debug config, script helpers
+├── third_party/       # pinned external code fetched by setup.sh: littlefs, nghttp2, nanopb (git-ignored)
+├── .tools/            # made by setup.sh: the chosen Python, and kit_env (Python packages for the
+│                      #   protobuf generator and the HTTP/2 and gRPC test servers) (git-ignored)
+├── tools/             # kit.cmake, debug config, script helpers, test servers
 ├── LATER.md           # deferred features
 ├── app_tests/         # on-device tests for the components
 │   ├── integration/   # tests that need this computer as the other end
@@ -37,6 +41,11 @@ Toolchains, OpenOCD, GDB and the IDF Python venv live in `~/.espressif/` (outsid
 ```
 
 The script is safe to run again. The manual steps it performs are below, for reference.
+
+Two more things it does, with nothing to do by hand:
+
+- It fetches the third-party code at fixed versions into `third_party/`: LittleFS, nghttp2 (HTTP/2) and nanopb (protobuf). Builds never download anything.
+- It makes a second, small Python environment, `.tools/kit_env`, with the packages that nanopb's generator and the HTTP/2 and gRPC test servers need (`grpcio`, `grpcio-tools`, `protobuf`, `h2`). They cannot go into ESP-IDF's own environment, which holds protobuf at an old version. If this step fails, the script says so and carries on: only apps with `.proto` files need it to build (`10_grpc`, `11_protobuf` and the two test projects), and the HTTP/2 and gRPC test servers to run.
 
 ### Python via pyenv
 ESP-IDF v6.0 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv.
@@ -108,6 +117,11 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Copy a file from this computer into the board's storage | `./run.sh 06_https_get put-file certs/root_ca.pem certs/root_ca.pem` |
 | Run the TCP/UDP echo server on this computer | `./run.sh 05_tcp_echo echo-server` |
 | Run the HTTP/HTTPS/WebSocket test server on this computer | `./run.sh 06_https_get test-server` |
+| Run the HTTP/2 test server on this computer (ports 7786, 7787) | `./run.sh 09_http2 h2-server` |
+| Run the gRPC test server on this computer (ports 7788, 7789) | `./run.sh 10_grpc grpc-server` |
+| Make the C files of an app's `.proto` files without compiling | `./run.sh 11_protobuf proto` |
+| Run nanopb's generator on any `.proto` file | `./run.sh 11_protobuf proto path/to/file.proto` |
+| Show what encoded protobuf bytes contain | `./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801...` |
 | Run the integration tests (board against this computer) | `./run.sh integration` |
 | Edit configuration | `./run.sh 02_tasks menuconfig` |
 | Delete build output | `./run.sh 02_tasks clean` |
@@ -375,6 +389,8 @@ They cover DNS, TCP and UDP echo with the computer, a refused port, a connect ti
 
 They also cover HTTP, HTTPS, WebSocket (`ws://`, `wss://`) and TLS certificate checks against `tools/test_server.py`, and, with the roles swapped, the board's own HTTP/HTTPS/WebSocket server, which `tools/board_client.py` checks from the computer. For that last part the computer must be allowed to open connections to devices on the network: on macOS, System Settings > Privacy & Security > Local Network, allow the terminal program. A refusal shows as `No route to host`.
 
+HTTP/2 and gRPC have 23 tests there as well (`test_net_http2_live.c`, `test_net_grpc_live.c`), against `tools/h2_server.py` and `tools/grpc_server.py`. `./run.sh integration` starts those two as programs of their own, because they need the Python environment `.tools/kit_env`. These tests are written and compile; they have not been run on the board yet (see `LATER.md`).
+
 The test servers can also be run by hand, for trying things from the board or with `curl`:
 
 ```bash
@@ -383,6 +399,9 @@ python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad c
 python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
 ./run.sh app_tests test-server       # the same test server through run.sh
 ./run.sh app_tests certs             # make the test certificates if they are missing
+./run.sh 09_http2 h2-server          # HTTP/2: with TLS on 7786, without on 7787
+./run.sh 10_grpc grpc-server         # gRPC: with TLS on 7788, without on 7789
+curl --http2 --cacert certs/root_ca.pem https://localhost:7786/hello
 ```
 
 ### Internet tests
@@ -529,3 +548,74 @@ idf.py partition-table                       # print the table of the current pr
 ./run.sh 03_storage erase-data               # wipe app_data only
 python -m esptool -p /dev/tty.usbserial-0001 read-flash 0x210000 0x1E0000 app_data.bin   # back up app_data
 ```
+
+---
+
+## 12. Protobuf, HTTP/2 and gRPC
+
+Examples: `11_protobuf` (messages only, no network), `09_http2`, `10_grpc`. Each has a README with the details; this is the overview.
+
+### Protobuf in an app
+
+Messages are described in a `.proto` file. nanopb's generator turns it into a C structure and a description that `pb_encode()` and `pb_decode()` use. An app says that it uses protobuf in the `CMakeLists.txt` of its `main/` folder:
+
+```cmake
+idf_component_register(SRCS "main.c"
+                       PRIV_REQUIRES storage nanopb)     # 1. the library
+kit_proto("sensor.proto")                                # 2. the app's .proto files
+```
+
+With those two things `./run.sh <app> build` runs the generator before compiling (the same as `python generator/nanopb_generator.py sensor.proto` by hand) and again whenever the `.proto` file changes. The result, `sensor.pb.h` and `sensor.pb.c`, is in `build/proto/main/` and is not kept in git. Apps without those two things do not run the generator and need neither nanopb nor `.tools/kit_env`.
+
+A file `sensor.options` next to `sensor.proto` gives the largest size of each `string`, `bytes` and `repeated` field, which makes them plain arrays in the structure:
+
+```
+demo.Reading.sensor     max_size:16
+demo.Reading.history    max_count:8
+```
+
+| Task | Command |
+|---|---|
+| Generate only, and say where the files are | `./run.sh <app> proto` |
+| Generate from any `.proto` file, result next to it | `./run.sh <app> proto path/to/file.proto` |
+| Show the content of encoded bytes (hex from the board) | `./run.sh <app> proto-decode FILE.proto package.Message HEX` |
+
+nanopb is 7.9 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the error texts and the 64-bit field types can be left out (6.7 KB with both). `app_tests` has four tests for protobuf (`test_nanopb.c`); they need no computer.
+
+### HTTP/2
+
+`net_http2.h` has the same calls as `net_http.h` with the prefix `http2_`: `http2_get()`, `http2_post()`, and a client object (`http2_client_open/request/read/read_all/header/trailer/close`).
+
+- `https://` is TLS, and the server must agree to HTTP/2 during the TLS handshake. Certificate and clock as for any TLS connection (section 10).
+- `http://` is HTTP/2 without TLS from the first byte, for servers set up that way (the test server, gRPC servers in a private network).
+- One request at a time on a connection. No server push, no request bodies sent in pieces.
+
+### gRPC
+
+`net_grpc.h`: `grpc_open(url, timeout_ms)`, then `grpc_call(channel, "/package.Service/Method", RequestType_fields, &request, ReplyType_fields, &reply, &status)`, with the message types from the app's `.proto` file. One request message and one reply message per call; no streaming. A failed call gives a gRPC status code and text (`grpc_status_name()` turns the code into its name).
+
+### Test servers on the computer
+
+| Server | Start | Ports | Built on |
+|---|---|---|---|
+| HTTP/2 | `./run.sh 09_http2 h2-server` | 7786 TLS, 7787 no TLS | Python `h2` |
+| gRPC | `./run.sh 10_grpc grpc-server` | 7788 TLS, 7789 no TLS | Google's gRPC for Python |
+
+Both use the test certificates in `certs/` and need `.tools/kit_env`. What they answer is listed at the top of `tools/h2_server.py` and `tools/grpc_server.py`. The gRPC server reads the `.proto` files of the example and of the tests when it starts.
+
+### What it costs
+
+Flash, measured in the builds of the examples (December 2026):
+
+| Part | Flash |
+|---|---|
+| nghttp2, the HTTP/2 library | 62.7 KB |
+| `net_http2` | 4.1 KB |
+| nanopb | 8.0 KB |
+| `net_grpc` | 1.9 KB |
+| `09_http2`, whole app | 978 KB |
+| `10_grpc`, whole app | 988 KB |
+| `11_protobuf`, whole app (no Wi-Fi) | 186 KB |
+
+RAM: an open HTTP/2 connection takes about 23 KB of heap, 16 KB of it a send buffer inside nghttp2, plus about 23 KB if it uses TLS. This is worked out from structure sizes, not measured: these two examples and their tests have not been run on a board yet.
+

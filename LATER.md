@@ -74,6 +74,27 @@ Test tooling:
 - Players were not tried by hand: the stream was checked with ffmpeg (recorded, decoded, compared). `ffplay`, VLC and the page at `/` in a browser still have to be looked at.
 - Internet tests: a test that a site signed by another root is refused (the refusal is tested against the computer's bad certificates in the integration tests, not against a public site).
 
+### HTTP/2, gRPC, protobuf
+
+Written and compiled in December 2026 without a board. Still to do on the board:
+
+- Run `./run.sh app_tests test`: 4 protobuf tests are new (`test_nanopb.c`).
+- Run `./run.sh integration`: 14 HTTP/2 and 9 gRPC tests are new (`test_net_http2_live.c`, `test_net_grpc_live.c`). They pass on the computer with stand-ins for the board's network layer; `net_tls_open_alpn` on mbedTLS has only been compiled.
+- Run `09_http2`, `10_grpc` and `11_protobuf` on the board and replace the "expected output" in their READMEs, which comes from the computer.
+- Write down the measured figures: heap per open HTTP/2 client (worked out as 23 KB), time to connect, time per gRPC call, speed of a 200 KB download and an 80 KB upload, stack headroom of the main task. The tests print all of these.
+- Run `./setup.sh` from start to end on a machine without the kit. Its new steps (nghttp2, nanopb, `.tools/kit_env`) were run only by themselves, in a scratch folder.
+
+Left out so far, to stay small:
+
+- nghttp2 keeps a 16 KB send buffer per connection whatever the app sends (`NGHTTP2_MAX_PAYLOADLEN` in `nghttp2_frame.h`, not a setting). A 4 KB buffer would save 12 KB of heap per connection; it needs a patch to nghttp2, or a request to its authors for an option.
+- The table of received headers can grow to about 5 KB of heap per connection. Telling the server a smaller size (`SETTINGS_HEADER_TABLE_SIZE`) saves most of it, but the server must then announce the change in its next headers; nghttp2 ends the connection if it does not. Try it against common servers first.
+- 4.5 KB of nghttp2's flash is a parser only a server uses (`sfparse.c`, for the `priority` header of requests). The linker cannot tell, because client and server share the calling code; cutting it needs a patch.
+- HTTP/2: several requests at the same time on one connection; request bodies sent in pieces (`http2_client_request` needs the whole body); a retry when the server refused a request it had not started on (GOAWAY, REFUSED_STREAM); a background task that answers pings on an idle connection.
+- gRPC: streaming calls; a deadline for the whole call (the timeout now applies to each network step, and reading the reply checks the deadline between steps); cancelling from another task; compressed messages; the binary status details some servers send (`grpc-status-details-bin`).
+- The examples trust the kit's test root through `net_tls_set_ca_pem()`. With a way to put a certificate on the board from the computer, show them against a server on the internet too.
+- No Espressif variant for HTTP/2 or gRPC (the variants are for comparison only).
+- nanopb is built with the kit's compiler settings (`-Og`). Building it for size (`-Os`), as is done for nghttp2, has not been tried.
+
 ### Network tuning
 - Raise TCP upload speed above the 3 to 3.5 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts, `TCP_NODELAY`. Re-measure with `./run.sh integration`.
 - Find the cause of the one-off 5 s stall in the live TCP echo test.
