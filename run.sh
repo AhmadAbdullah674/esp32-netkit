@@ -199,7 +199,6 @@ find_elf() {
     return 1
 }
 
-START_DIR="$(pwd)"
 # The kit's own Python environment (made by setup.sh): nanopb's generator,
 # the HTTP/2 and gRPC test servers. See tools/kit_env.py.
 KIT_PY="$ROOT/.tools/kit_env/bin/python"
