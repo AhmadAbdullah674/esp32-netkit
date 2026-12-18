@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -134,16 +135,23 @@ def read_frames(proc, frames):
 def make_handler(frames, quiet):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'       # the board keeps one connection open
+        wbufsize = 65536                    # headers and a frame leave in one piece
+
+        def setup(self):
+            super().setup()
+            # Send the last, short packet of a frame at once (no Nagle delay).
+            self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
         def reply(self, status, body=b'', content_type='text/plain', headers=()):
             self.send_response(status)
-            if status != 204:
+            if status != 204:               # "no content" has neither
                 self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(len(body)))
+                self.send_header('Content-Length', str(len(body)))
             for name, value in headers:
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
 
         def do_GET(self):
             url = urlparse(self.path)
@@ -170,8 +178,8 @@ def make_handler(frames, quiet):
                     print('The board is fetching frames. Watch its stream:\n'
                           '  ffplay -fflags nobuffer http://%s:%d/stream.mp4' % (frames.board, BOARD_PORT),
                           flush=True)
-                frames.remember(number, data)
                 self.reply(200, data, 'application/octet-stream', [('X-Frame', str(number))])
+                frames.remember(number, data)
             else:
                 self.reply(404, b'not found\n')
 
