@@ -14,9 +14,14 @@ endif()
 # WHOLE_ARCHIVE keeps every TEST_CASE in the binary.
 # test_routes.c: the board-side handlers, shared with app_tests.
 idf_component_register(SRCS "integration_main.c" "test_net_socket_live.c" "test_net_http_live.c"
-                            "test_net_ws_live.c" "test_net_server_live.c" "../../main/test_routes.c"
+                            "test_net_ws_live.c" "test_net_server_live.c" "test_net_http2_live.c"
+                            "test_net_grpc_live.c" "../../main/test_routes.c"
                        INCLUDE_DIRS "../../main"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_provision net_socket
                                      net_time net_tls net_http net_ws net_http_server
+                                     net_http2 net_grpc nanopb
                        EMBED_TXTFILES "${certs}/root_ca.pem" "${certs}/board.pem" "${certs}/board.key"
                        WHOLE_ARCHIVE)
+
+# The messages of the gRPC tests, turned into kit_test.pb.c/.h by the build.
+kit_proto("kit_test.proto")

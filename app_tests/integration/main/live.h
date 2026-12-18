@@ -3,8 +3,9 @@
 
 #include <stdint.h>
 
-/* Ports of tools/echo_server.py and tools/test_server.py, counted from the
- * setting test.port (7777). */
+/* Ports of the test servers on the computer (tools/echo_server.py,
+ * test_server.py, h2_server.py, grpc_server.py), counted from the setting
+ * test.port (7777). */
 enum {
     LIVE_ECHO = 0,          /* TCP and UDP echo */
     LIVE_HTTP = 4,          /* http:// and ws:// */
@@ -12,6 +13,10 @@ enum {
     LIVE_WRONG_ISSUER = 6,  /* certificate signed by a root the board does not trust */
     LIVE_WRONG_HOST = 7,    /* certificate for another host */
     LIVE_EXPIRED = 8,       /* certificate expired */
+    LIVE_H2 = 9,            /* HTTP/2 over TLS */
+    LIVE_H2_PLAIN = 10,     /* HTTP/2 without TLS */
+    LIVE_GRPC = 11,         /* gRPC over TLS */
+    LIVE_GRPC_PLAIN = 12,   /* gRPC without TLS */
 };
 
 /* Write "scheme://<computer>:<port><path>" into url. Fails the test if the

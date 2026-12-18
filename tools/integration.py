@@ -5,7 +5,8 @@ Usage: integration.py PORT [--port 7777] [--timeout 420]
 
 Makes the test certificates (tools/make_certs.py), starts the test servers
 (tools/echo_server.py on PORT to PORT+3, tools/test_server.py on PORT+4 to
-PORT+8), tells the board this computer's address through the setup prompt
+PORT+8, tools/h2_server.py on PORT+9 and PORT+10, tools/grpc_server.py on
+PORT+11 and PORT+12), tells the board this computer's address through the setup prompt
 (settings test.host and test.port), then prints the board's output until
 the result line. When the board announces its own server, the checks of
 tools/board_client.py are run against it and the outcome is sent to the board.
@@ -23,12 +24,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board_client     # noqa: E402
 import board_setup      # noqa: E402
 import echo_server      # noqa: E402
+import kit_env          # noqa: E402
 import make_certs       # noqa: E402
 import test_server      # noqa: E402
 
 MARKER = b'APP_TESTS DONE: '
 SERVER_READY = b'SERVER TEST READY '
 WEB_OFFSET = 4          # test_server.py's ports start here, after echo_server.py's
+H2_OFFSET = 9           # h2_server.py: HTTP/2 over TLS, and without TLS on the next port
+GRPC_OFFSET = 11        # grpc_server.py: gRPC over TLS, and without TLS on the next port
 
 
 def wait_reachable(host, port, seconds=20):
@@ -78,11 +82,15 @@ def main() -> int:
     try:
         echo_server.start(args.tcp_port, be_quiet=True)
         test_server.start(args.tcp_port + WEB_OFFSET, certs_dir, be_quiet=True)
+        # These two need Python packages that ESP-IDF's environment cannot
+        # hold, so they run as programs of their own (see tools/kit_env.py).
+        kit_env.start_server('h2_server.py', args.tcp_port + H2_OFFSET, certs_dir)
+        kit_env.start_server('grpc_server.py', args.tcp_port + GRPC_OFFSET, certs_dir)
     except OSError as e:
         print(f'ERROR: cannot start the test servers on ports {args.tcp_port} to '
-              f'{args.tcp_port + WEB_OFFSET + 4}: {e}', file=sys.stderr)
+              f'{args.tcp_port + GRPC_OFFSET + 1}: {e}', file=sys.stderr)
         return 2
-    print(f'Test servers on {host} ports {args.tcp_port} to {args.tcp_port + WEB_OFFSET + 4}. '
+    print(f'Test servers on {host} ports {args.tcp_port} to {args.tcp_port + GRPC_OFFSET + 1}. '
           'The board must be on the same network.')
 
     commands = [f'set test.host {host}', f'set test.port {args.tcp_port}']
