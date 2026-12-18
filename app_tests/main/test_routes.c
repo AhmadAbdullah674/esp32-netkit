@@ -4,6 +4,7 @@
  *   GET  /               TEST_HELLO
  *   GET  /query?name=X   X, decoded
  *   GET  /token          the value of the request header X-Token
+ *   GET  /host           the value of the request header Host
  *   POST /echo           the request body, read and sent back in pieces
  *   POST /sum            "len=N sum=S" for the request body
  *   GET  /stream?n=N     N lines "line I", as a reply of unknown length
@@ -53,6 +54,13 @@ static void on_token(http_req_t *req, void *arg)
     } else {
         http_reply_text(req, 400, "no X-Token header\n");
     }
+}
+
+static void on_host(http_req_t *req, void *arg)
+{
+    char host[72] = "";
+    http_req_header(req, "Host", host, sizeof(host));
+    http_reply_text(req, 200, host);
 }
 
 static void on_echo(http_req_t *req, void *arg)
@@ -127,6 +135,7 @@ const http_route_t test_routes[] = {
     { "GET",  "/",       on_root,   NULL },
     { "GET",  "/query",  on_query,  NULL },
     { "GET",  "/token",  on_token,  NULL },
+    { "GET",  "/host",   on_host,   NULL },
     { "POST", "/echo",   on_echo,   NULL },
     { "POST", "/sum",    on_sum,    NULL },
     { "GET",  "/stream", on_stream, NULL },

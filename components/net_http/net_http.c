@@ -189,6 +189,7 @@ bool http_client_begin(http_client_t *c, const http_request_t *req)
             memcpy(c->host, u.host, sizeof(c->host));
             c->port = u.port;
             c->tls = u.tls;
+            c->default_port = u.default_port;
             c->used = false;
         }
     }

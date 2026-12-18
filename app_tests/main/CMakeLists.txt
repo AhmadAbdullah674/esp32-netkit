@@ -14,9 +14,12 @@ endif()
 # WHOLE_ARCHIVE keeps every TEST_CASE in the binary; the linker would
 # otherwise drop them because nothing calls them by name.
 idf_component_register(SRCS "app_tests_main.c" "test_osal.c" "test_storage.c" "test_net_socket.c" "test_net_wifi.c"
-                            "test_net_web.c" "test_routes.c" "test_video.c"
+                            "test_net_web.c" "test_routes.c"
+                            "test_net_provision.c"
+                            "test_video.c"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_socket
                                      net_time net_tls net_http net_ws net_http_server
+                                     net_provision
                                      h264_ipcm fmp4 frame_src video stream_http
                        EMBED_TXTFILES "${certs}/root_ca.pem" "${certs}/board.pem" "${certs}/board.key"
                        WHOLE_ARCHIVE)

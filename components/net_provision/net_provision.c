@@ -1,10 +1,12 @@
 #include "net_provision.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "driver/uart.h"
+#include "esp_rom_crc.h"
 #include "net_wifi.h"
 #include "storage.h"
 #include "sdkconfig.h"
@@ -22,8 +24,10 @@ static int read_byte(uint32_t timeout_ms)
     return n == 1 ? byte : -1;
 }
 
-/* Read one line into buf (waits for ever). Echoes the characters, or stars. */
-static void read_line(char *buf, size_t cap, bool mask)
+enum { ECHO_TEXT, ECHO_STARS, ECHO_NONE };
+
+/* Read one line into buf (waits for ever). Echoes the characters, stars, or nothing. */
+static void read_line(char *buf, size_t cap, int echo)
 {
     size_t len = 0;
     for (;;) {
@@ -42,15 +46,19 @@ static void read_line(char *buf, size_t cap, bool mask)
         if (c == 0x08 || c == 0x7f) {           /* backspace, delete */
             if (len > 0) {
                 len--;
-                printf("\b \b");
-                fflush(stdout);
+                if (echo != ECHO_NONE) {
+                    printf("\b \b");
+                    fflush(stdout);
+                }
             }
             continue;
         }
         if (c >= 0x20 && c < 0x7f && len + 1 < cap) {
             buf[len++] = (char)c;
-            putchar(mask ? '*' : c);
-            fflush(stdout);
+            if (echo != ECHO_NONE) {
+                putchar(echo == ECHO_STARS ? '*' : c);
+                fflush(stdout);
+            }
         }
     }
     buf[len] = '\0';
@@ -79,11 +87,11 @@ static void ask_and_store(void)
     for (;;) {
         printf("Wi-Fi name: ");
         fflush(stdout);
-        read_line(ssid, sizeof(ssid), false);
+        read_line(ssid, sizeof(ssid), ECHO_TEXT);
 
         printf("Password: ");
         fflush(stdout);
-        read_line(pass, sizeof(pass), true);
+        read_line(pass, sizeof(pass), ECHO_STARS);
 
         bool saved = net_wifi_set_credentials(ssid, pass);
         memset(pass, 0, sizeof(pass));
@@ -110,15 +118,116 @@ static char *split_word(char *line)
     return space + 1;
 }
 
+/* ---- File transfer ("put") --------------------------------------------- */
+
+static struct {
+    char name[STORAGE_PATH_MAX];
+    uint8_t *data;              /* NULL: no transfer is running */
+    size_t size, got;
+    uint32_t crc;
+} s_put;
+
+const char *net_provision_put_begin(const char *name, size_t size, uint32_t crc)
+{
+    free(s_put.data);           /* a transfer that was never finished */
+    s_put.data = NULL;
+    if (name == NULL || name[0] == '\0' || strlen(name) >= sizeof(s_put.name)) {
+        return "the file name is missing or too long";
+    }
+    _Static_assert(NET_PROVISION_PUT_MAX == 16384, "the message below names the limit");
+    if (size == 0 || size > NET_PROVISION_PUT_MAX) {
+        return "the size must be 1 to 16384 bytes";
+    }
+    s_put.data = malloc(size);
+    if (s_put.data == NULL) {
+        return "out of memory";
+    }
+    strcpy(s_put.name, name);
+    s_put.size = size;
+    s_put.got = 0;
+    s_put.crc = crc;
+    return NULL;
+}
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    c |= 0x20;                  /* lower case */
+    return (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+}
+
+const char *net_provision_put_line(const char *hex, size_t *left)
+{
+    const char *why = NULL;
+    if (s_put.data == NULL) {
+        return "no file transfer is running";
+    }
+    if (hex == NULL || hex[0] == '\0') {
+        why = "cancelled";
+    }
+    for (; why == NULL && hex[0] != '\0'; hex += 2) {
+        int high = hex_digit(hex[0]);
+        int low = (high < 0) ? -1 : hex_digit(hex[1]);
+        if (low < 0) {
+            why = "a data line must be hex digits, two for each byte";
+        } else if (s_put.got == s_put.size) {
+            why = "more data arrived than the size given";
+        } else {
+            s_put.data[s_put.got++] = (uint8_t)(high << 4 | low);
+        }
+    }
+    bool complete = why == NULL && s_put.got == s_put.size;
+    if (complete && esp_rom_crc32_le(0, s_put.data, s_put.size) != s_put.crc) {
+        why = "the data arrived damaged (its CRC does not match)";
+    } else if (complete && !storage_write(s_put.name, s_put.data, s_put.size)) {
+        why = "the file could not be written (a bad name, or storage is full)";
+    }
+    if (left != NULL) {
+        *left = (why == NULL) ? s_put.size - s_put.got : 0;
+    }
+    if (why != NULL || complete) {
+        free(s_put.data);
+        s_put.data = NULL;
+    }
+    return why;
+}
+
+/* "put NAME SIZE CRC": then one "data> " prompt for each line of hex, not echoed
+ * (the file may be a private key). */
+static void put_file(char *name)
+{
+    char line[160];
+    char *size_text = split_word(name);
+    char *crc_text = split_word(size_text);
+    size_t size = strtoul(size_text, NULL, 10);
+    size_t left = size;
+    const char *why = (crc_text[0] == '\0') ? "use: put NAME SIZE CRC (tools/board_setup.py --put does it)"
+                      : net_provision_put_begin(name, size, (uint32_t)strtoul(crc_text, NULL, 16));
+    while (why == NULL && left > 0) {
+        printf("data> ");
+        fflush(stdout);
+        read_line(line, sizeof(line), ECHO_NONE);
+        why = net_provision_put_line(line, &left);
+    }
+    if (why == NULL) {
+        printf("saved %s (%u bytes)\n", name, (unsigned)size);
+    } else {
+        printf("not saved: %s\n", why);
+    }
+}
+
 /* Small command prompt, used by a person or by tools/board_setup.py. */
 static void setup_console(void)
 {
     char line[160];
-    printf("Setup. Commands: wifi | set KEY VALUE | mac MODE | help | (empty line to continue)\n");
+    printf("Setup. Commands: wifi | set KEY VALUE | mac MODE | put (a file, from the computer) | help | "
+           "(empty line to continue)\n");
     for (;;) {
         printf("setup> ");
         fflush(stdout);
-        read_line(line, sizeof(line), false);
+        read_line(line, sizeof(line), ECHO_TEXT);
 
         char *arg = split_word(line);
         if (line[0] == '\0' || strcmp(line, "done") == 0) {
@@ -139,10 +248,14 @@ static void setup_console(void)
             } else {
                 printf("not saved: use private, random, factory or aa:bb:cc:dd:ee:ff\n");
             }
+        } else if (strcmp(line, "put") == 0) {
+            put_file(arg);
         } else {
             printf("wifi            enter the Wi-Fi name and password\n"
                    "set KEY VALUE   store a setting (VALUE may contain spaces)\n"
                    "mac MODE        private | random | factory | aa:bb:cc:dd:ee:ff\n"
+                   "put NAME SIZE CRC   store a file sent as lines of hex; from the computer:\n"
+                   "                ./run.sh <app> put-file LOCAL NAME\n"
                    "(empty line)    leave setup and continue\n");
         }
     }
