@@ -23,6 +23,8 @@ enum {
     LIVE_H2_PLAIN = 10,     /* HTTP/2 without TLS */
     LIVE_GRPC = 11,         /* gRPC over TLS */
     LIVE_GRPC_PLAIN = 12,   /* gRPC without TLS */
+    LIVE_SPLIT = 13,        /* LIVE_HTTPS, with the server's bytes cut into small packets */
+    LIVE_TWO_RECORDS = 14,  /* LIVE_HTTPS, with the server's certificate in two TLS records */
 };
 
 /* Write "scheme://<computer>:<port><path>" into url. Fails the test if the

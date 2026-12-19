@@ -1,6 +1,6 @@
 # Measurements
 
-Unless a line says otherwise: ESP32 DevKit V1 (ESP32-D0WD-V3, 240 MHz, no PSRAM), ESP-IDF v6.0, the kit's default settings (debug-optimised build, default lwIP and Wi-Fi buffers), December 2026. "The computer" is a Mac on the same Wi-Fi. Wi-Fi speeds depend on the place and the access point; take them as a guide.
+Unless a line says otherwise: ESP32 DevKit V1 (ESP32-D0WD-V3 running at 160 MHz, which is ESP-IDF's default, no PSRAM), ESP-IDF v6.0, the kit's default settings (debug-optimised build, default lwIP and Wi-Fi buffers), December 2026. "The computer" is a Mac on the same Wi-Fi. Wi-Fi speeds depend on the place and the access point; take them as a guide.
 
 Figures marked **worked out** were calculated and not measured.
 
@@ -34,8 +34,9 @@ Figures marked **worked out** were calculated and not measured.
 
 | | |
 |---|---|
-| Connect and handshake with the computer (ECDHE-ECDSA P-256 in software) | 2.2 s |
+| Connect and handshake with the computer (ECDHE-ECDSA P-256 in software) | 1.7 to 2.2 s |
 | Open HTTPS client connection | 25.3 KB of heap, of which 2.2 KB is `net_http` |
+| The same at 240 MHz (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y`) | 1.2 to 1.5 s |
 | Clock from SNTP | about 4 s |
 | mbedTLS libraries | about 162 KB of flash; the configuration has not been trimmed |
 
@@ -145,6 +146,40 @@ Board to a computer on the same network, over Wi-Fi, default buffers, measured o
 
 - Opening an HTTP/2 connection with TLS took 1.7 s, and a gRPC channel with TLS 2.0 s.
 - A gRPC call on an open TLS channel took 25 ms (mean of 20).
+
+## Many TLS connections at once
+
+The stress test (`app_tests/integration/main/test_stress_live.c`): three HTTPS and three WSS connections to the computer, six tasks that send and receive for 20 seconds, messages of 1 to 10,000 bytes, every byte compared. One HTTPS connection is closed and opened again after every 10 requests. Three rounds for each setting, and a fourth with dynamic TLS buffers in a run of all integration tests while the computer was busy with other work. 19 December 2026:
+
+| Six separate connections | Default settings | Smaller network buffers | Dynamic TLS buffers |
+|---|---|---|---|
+| Rounds passed | 2 of 3 | 3 of 3 | 4 of 4 |
+| Free heap when all six are open | 47 to 49 KB | 54 to 56 KB | 178 to 181 KB |
+| Lowest free heap | 16 bytes | 672 bytes | 48 KB |
+| Traffic of all six, each way | 181 to 388 kbit/s | 852 to 881 kbit/s | 757 to 1002 kbit/s |
+| Slowest single exchange | 11.7 s | 0.8 s | 0.8 s |
+| Failed attempts to open the connection again | 48 | 2 | 0 |
+
+| Three HTTPS connections, three WebSockets on one connection | Default settings | Smaller network buffers | Dynamic TLS buffers |
+|---|---|---|---|
+| Rounds passed | 2 of 3 | 3 of 3 | 4 of 4 |
+| Free heap when all are open | 51 to 52 KB | 57 to 59 KB | 138 to 141 KB |
+| Lowest free heap | not known | 1.4 KB (one round) | 24 KB |
+| Traffic of all, each way | 587 to 645 kbit/s | 605 to 646 kbit/s | 554 to 667 kbit/s |
+| Slowest single exchange | 2.0 s | 1.3 s | 2.3 s |
+
+"Not known": the board records only the lowest value since it started, and the test with six connections, which runs first, had already been lower.
+
+- **Default settings:** the buffers of six TLS connections hold about 150 KB all the time. The Wi-Fi and TCP buffers then take all that is left, and connections stall, probably because packets are dropped for want of memory and have to be sent again. One round failed because an exchange timed out after 15 s, one because there was no memory to encrypt a message. No byte was wrong and nothing crashed. An earlier version of the test, which did not try again when a connection could not be opened for want of memory, failed both tests with these settings.
+- **Smaller network buffers:** `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6`, `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12`, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=12`, `CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880`, `CONFIG_LWIP_TCP_WND_DEFAULT=2880`. This cures the stalls but leaves no reserve. The speed of a single connection with these settings was not measured.
+- **Dynamic TLS buffers:** `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` alone, the line in `tools/sdkconfig.many_tls`. The lowest free heap differs from run to run (24 to 69 KB), because it depends on how many records arrive at the same moment. An open HTTPS connection took 3.4 KB of heap in place of 25.3 KB, an open WSS connection 2.5 KB in place of 24.5 KB.
+- Opening a connection again took up to 5.7 s while the others were busy (9.2 s with the default settings), against 1.8 s on an idle board: the handshake is computed on the same processor.
+- With enough memory the processor is the limit. In these runs both cores were at times busy for more than 5 s without a pause, and then ESP-IDF's task watchdog prints `Task watchdog got triggered` and a backtrace. That is a report, not a crash, and the program goes on. An app with such a load can raise `CONFIG_ESP_TASK_WDT_TIMEOUT_S`.
+- A task that only sends and receives over TLS used up to 2.7 KB of its stack, the one that also does handshakes 3.9 KB.
+
+## Several WebSockets on one connection
+
+Heap, time, speed and flash of `net_ws_h2`, next to a connection for each WebSocket: [websocket-sharing.md](websocket-sharing.md#what-it-costs).
 
 ## Video
 

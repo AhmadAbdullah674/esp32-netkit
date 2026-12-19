@@ -29,6 +29,8 @@ Apps that call `net_provision_serial(3000)` offer a prompt on the serial line at
 - The clock must be set first (`net_time_sync()`, SNTP), or `net_tls_open()` refuses. `CONFIG_MBEDTLS_HAVE_TIME_DATE=y` is set for every app in `tools/sdkconfig.kit`, because ESP-IDF leaves the date check off.
 - TLS 1.2 only, which is ESP-IDF's default.
 - Handshakes take turns, one outgoing and one incoming at a time, because a handshake needs extra memory for a short while.
+- Opening a connection takes about 2 seconds, nearly all of it computation. The chip runs at 160 MHz by default. With `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` in the app's `sdkconfig.defaults` it took 1.2 to 1.5 s, and all integration tests pass at that speed too. The chip then draws more current.
+- The header of a TLS record is handed to mbedTLS whole or not at all. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, ESP-IDF v6.0 reads the five bytes into a local array; if only some have arrived on a non-blocking socket, they are lost and the connection breaks. Without this guard, every connection of the split-record test failed on the board (19 December 2026).
 - A server on the board uses `certs/server.pem` and `certs/server.key`.
 - **ALPN:** `net_tls_open_alpn(host, port, protocol, timeout)` and `net_conn_open_alpn()` fail if the server does not choose the protocol. mbedTLS keeps the protocol list in the configuration, and the client configuration is shared, so such a connection gets a configuration of its own (132 bytes) with the same checks and the shared root certificate.
 
@@ -91,14 +93,19 @@ These are starting points for apps that need them. Unless [measurements.md](meas
 
 - The receive buffer can be smaller only if the server agrees to the "maximum fragment length" extension, because a server may otherwise send records of 16 KB. `mbedtls_ssl_conf_max_frag_len()` asks for it, with `CONFIG_MBEDTLS_SSL_MAX_FRAGMENT_LENGTH=y`. If every server an app talks to agrees to 4096 bytes, about 12 KB for each connection can be saved.
 - `CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN` sets the receive and send sizes separately (`CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN`), for example 16384 and 4096.
-- `CONFIG_MBEDTLS_DYNAMIC_BUFFER` frees buffers between records. On a heap without PSRAM, finding a free 16 KB block again can fail later. Combine it with a pool reserved at boot, through `CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`.
+- **`CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` is the first thing to try.** A connection then has buffers only while a record is sent or received. In the tests an open connection took about 3 KB of heap in place of 24 to 25 KB, and six busy connections passed every round, which they do not with the default settings ([measurements.md](measurements.md#many-tls-connections-at-once)). The line is in `tools/sdkconfig.many_tls`. What to know about it:
+  - Memory must be free at the right moment: 4.4 KB in one piece for each send, and a piece as large as the record when one arrives (up to 16.7 KB, if the server sends such records). If it is not, that connection is lost. So keep an eye on the largest free block, and expect to reconnect. A pool of such blocks reserved at boot, through `CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, would remove that risk; it has not been tried.
+  - **Use it with `net_tls` only.** In ESP-IDF v6.0, and still in v6.0.3 and v6.1.1, the option has a security hole: the receive buffer is made for one record, mbedTLS may read a second, larger one into it, and that one is then written over other memory. Anyone who can change what arrives can do this, before the certificate is checked. Espressif has corrected it in v6.2-beta1. `net_tls` refuses such a record (`net_tls_dynamic.c`), and a live test checks that. Code that calls mbedTLS itself, and Espressif's `esp_http_client`, have no such protection.
+  - A server that sends one handshake message in several records is refused for the same reason (`a TLS record does not fit its buffer`). TLS allows that, but it is rare.
+  - `net_tls` then offers no cipher suites with CBC, which need more room than ESP-IDF keeps for sending between records. Very old servers, which have nothing else, cannot be reached. The sizes, and when this can change, are in `components/net_tls/net_tls_dynamic.c`.
+- A TLS failure for want of memory is reported as `out of memory`, also when mbedTLS itself gives another reason, such as a certificate that it does not trust. `net_tls` counts the allocations of mbedTLS that fail.
 - An app with several TLS connections should share the configuration, the root certificates and the random number generator (as `net_tls` does), open the connections at boot before the heap is fragmented, and open rarely used ones only when needed.
 - ECDSA P-256 with `ECDHE-ECDSA-AES128-GCM-SHA256` keeps certificates small, if the server offers it.
 
 **Wi-Fi and lwIP.**
 
 - `CONFIG_BT_ENABLED=n`.
-- `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM` 4 to 6, `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM` 8 to 16, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM` 8 to 16.
+- `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM` 4 to 6, `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM` 8 to 16, `CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM` 8 to 16. These bound what a busy network can take from the heap: by default up to 32 packets of 1.6 KB in each direction, and what each TCP connection holds on top. With many busy connections that can be all of it.
 - Switching off `CONFIG_ESP_WIFI_IRAM_OPT`, `CONFIG_ESP_WIFI_RX_IRAM_OPT` or TX AMPDU should free 10 to 20 KB at some cost in speed (an estimate).
 - For faster uploads, raise the TCP send buffer and window (`TCP_SND_BUF`, `TCP_WND`) towards bandwidth times round-trip time.
 

@@ -65,7 +65,7 @@ This data is not encrypted at present. Anyone who holds the board can read it ou
 
 ## Build system
 
-- Each app includes `tools/kit.cmake` before ESP-IDF's `project.cmake`. It adds `components/` and LittleFS from `third_party/`, and stacks the configuration defaults: `tools/sdkconfig.kit` (all apps), `boards/<BOARD>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then `tools/sdkconfig.debug` for debug builds or `tools/sdkconfig.espressif` for the comparison builds.
+- Each app includes `tools/kit.cmake` before ESP-IDF's `project.cmake`. It adds `components/` and LittleFS from `third_party/`, and stacks the configuration defaults: `tools/sdkconfig.kit` (all apps), `boards/<BOARD>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then one more file for special builds: `tools/sdkconfig.debug` (debug builds), `tools/sdkconfig.many_tls` (`./run.sh integration stress`) or `tools/sdkconfig.espressif` (the comparison builds).
 - Apps use ESP-IDF's `MINIMAL_BUILD`, so only `main` and what it requires is built. For that reason a debug build needs the app to require `diag` or `esp_gdbstub`.
 - `littlefs` is an ESP-IDF component as it comes and is listed in `KIT_THIRD_PARTY`. `nghttp2` and `nanopb` are plain C libraries: `components/nghttp2/CMakeLists.txt` and `components/nanopb/CMakeLists.txt` say how to build them, and look for the sources only when an app requires them. Apps without HTTP/2 or protobuf build without them. Only `littlefs` is cloned with its submodules.
 - nghttp2 is built with `-Os` and without assertion texts, whatever the app's settings are. It is not patched.

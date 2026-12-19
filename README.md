@@ -121,6 +121,7 @@ Measured in December 2026 in the integration test firmware, with ESP-IDF v6.0 an
 - **Computer:** developed and tested on macOS. The scripts also handle Linux, and Windows through WSL2, but have not been tested there.
 - **Secrets are stored unencrypted in flash:** anyone who holds the board can read the Wi-Fi password, keys and certificates.
 - **TLS 1.2 only**, and no client certificates.
+- **Memory limits the number of TLS connections:** an open one takes about 25 KB of heap, or about 3 KB with the setting in `tools/sdkconfig.many_tls`. Six busy ones have been tested with that setting; without it they run out of memory.
 - **No over-the-air updates**, and one app on the board at a time.
 - 2.4 GHz Wi-Fi with a WPA2 or WPA3 password; open networks are refused.
 - gRPC has no streaming calls; the HTTP clients do not follow redirects.
@@ -137,8 +138,9 @@ The tests run on the ESP32; there is no build for the computer.
 
 | Command | Tests | Needs |
 |---|---|---|
-| `./run.sh app_tests test` | 80; client and server are both on the board | the board (without stored Wi-Fi credentials, the Wi-Fi tests are skipped) |
-| `./run.sh integration` | 51, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
+| `./run.sh app_tests test` | 81; client and server are both on the board | the board (without stored Wi-Fi credentials, the Wi-Fi tests are skipped) |
+| `./run.sh integration` | 62, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
+| `./run.sh integration stress` | the same and 2 stress tests: 3 HTTPS and 3 WSS connections at once | the same |
 | `./run.sh internet` | 2, HTTPS requests to public web sites | internet access |
 
 Each command exits with 0 when everything passed. See [docs/testing.md](docs/testing.md).

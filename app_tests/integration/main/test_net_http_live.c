@@ -354,6 +354,46 @@ static void expect_refused(int port, const char *why)
     TEST_ASSERT_EQUAL(0, net_tls_open_count());
 }
 
+/* Headers of TLS records arrive in parts, in the handshake and in the
+ * replies. With CONFIG_MBEDTLS_DYNAMIC_BUFFER=y ("./run.sh integration
+ * stress") this fails unless net_tls holds them back until they are whole. */
+TEST_CASE("live: https through a connection that delivers a few bytes at a time", "[live]")
+{
+    char url[96], body[128], want[16];
+    http_response_t resp;
+    live_need_tls();
+    live_url(url, sizeof(url), "https", LIVE_SPLIT, "");
+    http_client_t *c = http_client_open(url, 20000);
+    TEST_ASSERT_NOT_NULL_MESSAGE(c, net_last_error());
+    for (int i = 1; i <= 5; i++) {
+        const http_request_t req = { .url = "/count" };
+        TEST_ASSERT_TRUE_MESSAGE(http_client_request(c, &req, &resp), net_last_error());
+        TEST_ASSERT_GREATER_THAN_MESSAGE(0, http_client_read_all(c, body, sizeof(body)), net_last_error());
+        snprintf(want, sizeof(want), "%d", i);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(want, body, "not the same connection");
+    }
+    http_client_close(c);
+}
+
+TEST_CASE("live: https with the server's certificate in two TLS records", "[live]")
+{
+    char url[96], body[64];
+    live_need_tls();
+    live_url(url, sizeof(url), "https", LIVE_TWO_RECORDS, "/hello");
+    int n = http_get(url, body, sizeof(body), NULL);
+#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
+    /* The second does not fit the buffer that ESP-IDF v6.0 made for the
+     * first. net_tls must notice, or it is written over other memory. */
+    TEST_ASSERT_EQUAL(HTTP_ERROR, n);
+    TEST_ASSERT_EQUAL_STRING("a TLS record does not fit its buffer (CONFIG_MBEDTLS_DYNAMIC_BUFFER)",
+                             net_last_error());
+#else
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, n, net_last_error());
+#endif
+    TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
+    TEST_ASSERT_EQUAL(0, net_tls_open_count());
+}
+
 TEST_CASE("live: https refuses a certificate from an unknown issuer", "[live]")
 {
     expect_refused(LIVE_WRONG_ISSUER, "unknown certificate issuer");

@@ -7,11 +7,12 @@ Usage: integration.py PORT [--port 7777] [--timeout 420]
 
 Makes the test certificates (tools/make_certs.py), starts the test servers
 (tools/echo_server.py on PORT to PORT+3, tools/test_server.py on PORT+4 to
-PORT+8, tools/h2_server.py on PORT+9 and PORT+10, tools/grpc_server.py on
-PORT+11 and PORT+12), tells the board this computer's address through the setup prompt
-(settings test.host and test.port), then prints the board's output until
-the result line. When the board announces its own server, the checks of
-tools/board_client.py are run against it and the outcome is sent to the board.
+PORT+8 and PORT+13 and PORT+14, tools/h2_server.py on PORT+9 and PORT+10,
+tools/grpc_server.py on PORT+11 and PORT+12), tells the board this computer's
+address through the setup prompt (settings test.host and test.port), then
+prints the board's output until the result line. When the board announces its
+own server, the checks of tools/board_client.py are run against it and the
+outcome is sent to the board.
 Exit code 0 = all tests passed.
 """
 import argparse
@@ -35,6 +36,7 @@ SERVER_READY = b'SERVER TEST READY '
 WEB_OFFSET = 4          # test_server.py's ports start here, after echo_server.py's
 H2_OFFSET = 9           # h2_server.py: HTTP/2 over TLS, and without TLS on the next port
 GRPC_OFFSET = 11        # grpc_server.py: gRPC over TLS, and without TLS on the next port
+LAST_OFFSET = WEB_OFFSET + max(offset for offset, _ in test_server.RELAYS)
 
 
 def wait_reachable(host, port, seconds=20):
@@ -90,9 +92,9 @@ def main() -> int:
         kit_env.start_server('grpc_server.py', args.tcp_port + GRPC_OFFSET, certs_dir)
     except OSError as e:
         print(f'ERROR: cannot start the test servers on ports {args.tcp_port} to '
-              f'{args.tcp_port + GRPC_OFFSET + 1}: {e}', file=sys.stderr)
+              f'{args.tcp_port + LAST_OFFSET}: {e}', file=sys.stderr)
         return 2
-    print(f'Test servers on {host} ports {args.tcp_port} to {args.tcp_port + GRPC_OFFSET + 1}. '
+    print(f'Test servers on {host} ports {args.tcp_port} to {args.tcp_port + LAST_OFFSET}. '
           'The board must be on the same network.')
 
     commands = [f'set test.host {host}', f'set test.port {args.tcp_port}']

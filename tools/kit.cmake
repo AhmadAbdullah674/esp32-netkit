@@ -13,6 +13,7 @@
 #   3. <app>/sdkconfig.defaults               (if present)
 #   4. tools/sdkconfig.debug                  (only with -D KIT_DEBUG=1, see run.sh debug)
 #   5. tools/sdkconfig.espressif              (only with -D KIT_ESPRESSIF=1, see run.sh integration)
+#   6. tools/sdkconfig.many_tls               (only with -D KIT_MANY_TLS=1, see run.sh integration)
 # Later files win. Defaults only apply when sdkconfig is created: after
 # changing them, delete the app's sdkconfig (./run.sh <app> clean).
 #
@@ -86,6 +87,9 @@ if(KIT_DEBUG)
 endif()
 if(KIT_ESPRESSIF)
     list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.espressif")
+endif()
+if(KIT_MANY_TLS)
+    list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.many_tls")
 endif()
 
 set(SDKCONFIG_DEFAULTS "${_kit_defaults}")

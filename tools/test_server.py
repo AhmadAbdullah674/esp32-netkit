@@ -10,6 +10,10 @@ Usage: test_server.py [--port 7781]
   PORT+2  https://, certificate signed by a root the board does not trust
   PORT+3  https://, certificate for another host
   PORT+4  https://, certificate expired
+  PORT+9  the same as PORT+1, but what the server sends arrives in pieces of
+          1 to 7 bytes, each in a packet of its own
+  PORT+10 the same as PORT+1, but the server's certificate arrives in two TLS
+          records
 
 HTTP addresses:
   GET  /hello             a short text, with the header "X-Test: yes"
@@ -177,6 +181,71 @@ def websocket(conn, f, headers):
     ws_session.run(f.read, conn.sendall, protocol, log)
 
 
+# ---- What the server sends, cut up -----------------------------------------
+
+def small_packets():
+    """Pieces of 1 to 7 bytes. So the headers of TLS records arrive in parts."""
+    count = 0
+
+    def cut(data):
+        nonlocal count
+        while data:
+            size = 1 + count % 7
+            yield data[:size]
+            time.sleep(0.002)
+            data = data[size:]
+            count += 1
+    return cut
+
+
+def two_records():
+    """Each longer handshake message in two TLS records, the first with 50
+    bytes. TLS allows that; the handshake itself is not changed."""
+    have, encrypted = b'', False
+
+    def cut(data):
+        nonlocal have, encrypted
+        have += data
+        while len(have) >= 5 and len(have) >= 5 + int.from_bytes(have[3:5], 'big'):
+            end = 5 + int.from_bytes(have[3:5], 'big')
+            head, body, have = have[:3], have[5:end], have[end:]
+            encrypted = encrypted or head[0] == 20      # after ChangeCipherSpec a record cannot be cut
+            first = 50 if head[0] == 22 and not encrypted and len(body) > 200 else len(body)
+            for part in (body[:first], body[first:]):
+                if part:
+                    yield head + len(part).to_bytes(2, 'big') + part
+    return cut
+
+
+RELAYS = ((9, small_packets), (10, two_records))    # PORT+5 to PORT+8 belong to h2_server.py and grpc_server.py
+
+
+def relay(conn, peer, port, cut):
+    """Pass everything on to the server on port, and what it answers back in
+    the pieces that cut() makes of it, each sent at once."""
+    server = socket.create_connection(('127.0.0.1', port))
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+    def upstream():
+        try:
+            while data := conn.recv(4096):
+                server.sendall(data)
+            server.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    threading.Thread(target=upstream, daemon=True).start()
+    try:
+        while data := server.recv(4096):
+            for piece in cut(data):
+                conn.sendall(piece)
+    except OSError as e:
+        log(f'relayed connection from {peer[0]} ended: {e}')
+    finally:
+        conn.close()
+        server.close()
+
+
 # ---- Start ----------------------------------------------------------------
 
 def start(port, certs_dir, be_quiet=False):
@@ -191,6 +260,10 @@ def start(port, certs_dir, be_quiet=False):
         srv = echo_server.tcp_listener(port + offset)
         threading.Thread(target=echo_server.serve,
                          args=(srv, lambda c, p, ctx=context: handle(c, p, ctx)), daemon=True).start()
+    for offset, cut in RELAYS:
+        srv = echo_server.tcp_listener(port + offset)
+        threading.Thread(target=echo_server.serve,
+                         args=(srv, lambda c, p, cut=cut: relay(c, p, port + 1, cut())), daemon=True).start()
 
 
 def main() -> int:
@@ -202,7 +275,8 @@ def main() -> int:
     try:
         start(args.port, certs_dir)
     except OSError as e:
-        print(f'ERROR: cannot listen on ports {args.port} to {args.port + 4}: {e}', file=sys.stderr)
+        print(f'ERROR: cannot listen on ports {args.port} to {args.port + 4}, '
+              f'{args.port + 9} and {args.port + 10}: {e}', file=sys.stderr)
         return 1
     print(f'http://{host}:{args.port}  https://{host}:{args.port + 1}  (ws:// and wss:// at /ws). '
           'Ctrl+C stops it.', flush=True)

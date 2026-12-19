@@ -18,7 +18,7 @@ endif()
 # test_routes.c: the board-side handlers, shared with app_tests.
 idf_component_register(SRCS "integration_main.c" "test_net_socket_live.c" "test_net_http_live.c"
                             "test_net_ws_live.c" "test_net_server_live.c" "test_net_http2_live.c"
-                            "test_net_grpc_live.c" "test_net_ws_h2_live.c"
+                            "test_net_grpc_live.c" "test_net_ws_h2_live.c" "test_stress_live.c"
                             "../../main/test_routes.c"
                        INCLUDE_DIRS "../../main"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_provision net_socket

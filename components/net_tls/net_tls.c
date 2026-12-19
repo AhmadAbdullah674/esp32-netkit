@@ -6,6 +6,7 @@
 #include "net_tls.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -14,17 +15,22 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
+#include "net_tls_dynamic.h"
 #include "osal.h"
 #include "psa/crypto.h"
+#include "sdkconfig.h"
 #include "storage.h"
 
 #define EARLIEST_VALID_TIME  1704067200     /* 2024-01-01: an unset clock is far below this */
 #define BIO_FAILED           (-0x004E)      /* any negative value other than WANT_READ/WRITE */
+#define RECORD_HEAD          5              /* bytes in front of each TLS record */
 
 struct net_tls {
     mbedtls_ssl_context ssl;
     net_sock_t sock;
     bool counted;           /* included in s_open_count */
+    uint8_t head[RECORD_HEAD];  /* the first bytes of a record header that has not arrived whole */
+    uint8_t head_len;
     /* Only for net_tls_open_alpn(): a configuration of its own, because
      * the protocol name is part of the configuration, and the list mbedTLS
      * keeps a pointer to. */
@@ -72,6 +78,24 @@ static uint32_t ms_left(int64_t deadline)
     return left > 0 ? (uint32_t)left : 0;
 }
 
+/* ---- Memory ------------------------------------------------------------ */
+
+/* mbedTLS often turns "no memory" into another reason on the way up, even
+ * into "unknown certificate issuer". So the allocations that fail are
+ * counted: the linker sends them through here (--wrap in CMakeLists.txt). */
+static atomic_uint s_failed_allocs;
+
+void *__real_esp_mbedtls_mem_calloc(size_t n, size_t size);
+
+void *__wrap_esp_mbedtls_mem_calloc(size_t n, size_t size)
+{
+    void *p = __real_esp_mbedtls_mem_calloc(n, size);
+    if (p == NULL) {
+        atomic_fetch_add(&s_failed_allocs, 1);
+    }
+    return p;
+}
+
 /* ---- mbedTLS reads and writes the socket through these ----------------- */
 
 static int bio_send(void *ctx, const unsigned char *buf, size_t len)
@@ -83,13 +107,39 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
     return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_WRITE : BIO_FAILED;
 }
 
+/* mbedTLS asks for the header of a record first. It gets a header whole or
+ * not at all: with CONFIG_MBEDTLS_DYNAMIC_BUFFER, ESP-IDF's code reads it
+ * into a local array, and what had arrived would be lost when the function
+ * returns to wait for the rest. Other requests that are as short as a header
+ * are treated the same way. That does no harm, because mbedTLS repeats a
+ * request with the same length until it is met. */
 static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
-    int n = recv(((net_tls_t *)ctx)->sock, buf, len, 0);
-    if (n >= 0) {
+    net_tls_t *tls = ctx;
+#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
+    if (!net_tls_dynamic_fits(&tls->ssl, buf, len)) {
+        return MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    }
+#endif
+    if (tls->head_len >= len) {
+        return BIO_FAILED;      /* not the same request again: does not happen */
+    }
+    bool is_head = len <= sizeof(tls->head);
+    int n = is_head ? recv(tls->sock, tls->head + tls->head_len, len - tls->head_len, 0)
+                    : recv(tls->sock, buf, len, 0);
+    if (n < 0) {
+        return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : BIO_FAILED;
+    }
+    if (n == 0 || !is_head) {
         return n;       /* 0: the other side closed the connection */
     }
-    return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : BIO_FAILED;
+    tls->head_len += (uint8_t)n;
+    if (tls->head_len < len) {
+        return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    memcpy(buf, tls->head, len);
+    tls->head_len = 0;
+    return (int)len;
 }
 
 /* After WANT_READ / WANT_WRITE: wait for the socket. False on timeout or error. */
@@ -133,6 +183,9 @@ static bool config_init(mbedtls_ssl_config *conf, int endpoint)
         net_set_error("out of memory");
         return false;
     }
+#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
+    mbedtls_ssl_conf_ciphersuites(conf, net_tls_dynamic_suites());
+#endif
     return true;
 }
 
@@ -287,9 +340,26 @@ int net_tls_open_count(void)
 
 /* ---- Connections ------------------------------------------------------- */
 
-/* Turn a failed handshake into plain words. */
-static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client)
+/* For an error of mbedTLS that has no words of its own here. */
+static void explain_error(const char *what, int ret)
 {
+    if (ret == PSA_ERROR_INSUFFICIENT_MEMORY) {     /* mbedTLS's own "allocation failed" is the same number */
+        net_set_error("out of memory");
+    } else if (ret == MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL) {
+        net_set_error("a TLS record does not fit its buffer (CONFIG_MBEDTLS_DYNAMIC_BUFFER)");
+    } else {
+        net_set_errorf("%s failed (-0x%04X)", what, (unsigned)-ret);
+    }
+}
+
+/* Turn a failed handshake into plain words. failed_allocs: the value of
+ * s_failed_allocs when it began. */
+static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client, unsigned failed_allocs)
+{
+    if (atomic_load(&s_failed_allocs) != failed_allocs) {
+        net_set_error("out of memory");
+        return;
+    }
     /* Only a client checks a certificate. */
     uint32_t flags = is_client ? mbedtls_ssl_get_verify_result(&tls->ssl) : 0;
     if (flags != 0 && flags != 0xFFFFFFFFu) {
@@ -312,7 +382,7 @@ static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client)
                ret == MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION) {
         net_set_error("the other side does not speak TLS on this port");
     } else {
-        net_set_errorf("TLS handshake failed (-0x%04X)", (unsigned)-ret);
+        explain_error("TLS handshake", ret);
     }
 }
 
@@ -361,6 +431,7 @@ static net_tls_t *handshake(net_tls_t *tls, const char *host, int64_t deadline)
     osal_mutex_unlock(s_lock);
 
     if (ok) {
+        unsigned failed_allocs = atomic_load(&s_failed_allocs);
         mbedtls_ssl_set_bio(&tls->ssl, tls, bio_send, bio_recv, NULL);
         for (;;) {
             int ret = mbedtls_ssl_handshake(&tls->ssl);
@@ -372,7 +443,7 @@ static net_tls_t *handshake(net_tls_t *tls, const char *host, int64_t deadline)
                     continue;
                 }
             } else {
-                explain_handshake_failure(tls, ret, host != NULL);
+                explain_handshake_failure(tls, ret, host != NULL, failed_allocs);
             }
             ok = false;
             break;
@@ -498,7 +569,7 @@ int net_tls_send_some(net_tls_t *tls, const void *data, size_t len)
     if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
         return 0;
     }
-    net_set_errorf("TLS send failed (-0x%04X)", (unsigned)-ret);
+    explain_error("TLS send", ret);
     return NET_ERROR;
 }
 
@@ -553,7 +624,7 @@ int net_tls_recv(net_tls_t *tls, void *buf, size_t cap, uint32_t timeout_ms)
             continue;       /* TLS 1.3 housekeeping, not data */
         }
 #endif
-        net_set_errorf("TLS receive failed (-0x%04X)", (unsigned)-ret);
+        explain_error("TLS receive", ret);
         return NET_ERROR;
     }
 }

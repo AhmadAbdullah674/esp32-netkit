@@ -127,6 +127,7 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Run nanopb's generator on any `.proto` file | `./run.sh 11_protobuf proto path/to/file.proto` |
 | Show what encoded protobuf bytes contain | `./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801...` |
 | Run the integration tests (board against this computer) | `./run.sh integration` |
+| The same with the stress tests (3 HTTPS and 3 WSS connections at once) | `./run.sh integration stress` |
 | Run the tests against public web sites | `./run.sh internet` |
 | Edit configuration | `./run.sh 02_tasks menuconfig` |
 | Delete build output | `./run.sh 02_tasks clean` |
@@ -413,11 +414,13 @@ They also cover HTTP, HTTPS, WebSocket (`ws://`, `wss://`) and TLS certificate c
 
 HTTP/2 and gRPC have 23 tests there as well (`test_net_http2_live.c`, `test_net_grpc_live.c`), against `tools/h2_server.py` and `tools/grpc_server.py`. `./run.sh integration` starts those two as programs of their own, because they need the Python environment `.tools/kit_env`.
 
+`./run.sh integration stress` builds the same tests with the settings in `tools/sdkconfig.many_tls` and also runs the stress tests: three HTTPS and three WSS connections at the same time, all sending and receiving for 20 seconds. In the normal run these two are reported as ignored, because with the default settings six TLS connections leave too little memory for their traffic.
+
 The test servers can also be run by hand, for trying things from the board or with `curl`:
 
 ```bash
 . ./env.sh
-python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785
+python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785, cut-up traffic on 7790 and 7791
 python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
 ./run.sh app_tests test-server       # the same test server through run.sh
 ./run.sh app_tests certs             # make the test certificates if they are missing

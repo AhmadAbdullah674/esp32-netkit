@@ -1,0 +1,15 @@
+# For an app that keeps several TLS connections open on a board without
+# PSRAM. Copy the lines into the app's sdkconfig.defaults, then run
+# "./run.sh <app> clean". "./run.sh integration stress" tests with them.
+
+# The buffers of a TLS connection exist only while a record is sent or
+# received. An open HTTPS or WSS connection then takes about 3 KB of heap
+# and not 25 KB (docs/measurements.md). In exchange memory must be free at
+# the right moment, in one piece: 4.4 KB for each send, and as much as the
+# record when one arrives, which is up to 16.7 KB. If it is not, the
+# connection is lost.
+#
+# Use this with net_tls only, not with code that calls mbedTLS itself or
+# with Espressif's esp_http_client: in ESP-IDF v6.0 the option has a security
+# hole that net_tls closes (components/net_tls/net_tls_dynamic.c).
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y

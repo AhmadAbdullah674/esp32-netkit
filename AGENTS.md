@@ -29,6 +29,7 @@ The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3,
 ./run.sh <app> clean             # delete build output and the generated sdkconfig
 ./run.sh app_tests test          # on-device tests, exit code 0 = pass
 ./run.sh integration             # board against test servers on this computer
+./run.sh integration stress      # the same plus the stress tests, with settings for many TLS connections
 ./run.sh internet                # board against public web sites
 ./analyze.sh <app> <command>     # what is in the binary; never touches the board
 ```
@@ -72,7 +73,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 ## Build configuration
 
 - Every app's `CMakeLists.txt` includes `tools/kit.cmake` before ESP-IDF's `project.cmake` and sets `MINIMAL_BUILD`, so only required components are built.
-- Defaults are stacked, later files win: `tools/sdkconfig.kit`, `boards/<board>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then the debug or Espressif overlay.
+- Defaults are stacked, later files win: `tools/sdkconfig.kit`, `boards/<board>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then the overlay of a special build (`tools/sdkconfig.debug`, `.many_tls` or `.espressif`).
 - `sdkconfig` is generated and git-ignored. After changing any defaults file, run `./run.sh <app> clean`.
 - `.proto` files are turned into C by the build through `kit_proto()`. Never commit `*.pb.c` or `*.pb.h`.
 
@@ -101,7 +102,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 
 ## Hardware limits to remember
 
-- No PSRAM. With Wi-Fi connected about 217 KB of heap are free and the largest block is 110 KB. One TLS connection takes about 25 KB.
+- No PSRAM. With Wi-Fi connected about 217 KB of heap are free and the largest block is 110 KB. One TLS connection takes about 25 KB, or about 3 KB while idle with the setting in `tools/sdkconfig.many_tls`. Six busy ones run out of memory without that setting.
 - The app partition is 2 MB. There is one app per board and no over-the-air update.
 - TLS needs the clock (`net_time_sync()`) and a root certificate in storage. There is no switch to skip certificate checks; do not add one.
 - GPIO 6 to 11 belong to the flash chip, 34 to 39 are inputs only, and ADC2 does not work while Wi-Fi is on.

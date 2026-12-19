@@ -35,6 +35,9 @@ Everyday
                tests that need this computer as the other end (TCP, UDP, DNS, HTTP,
                HTTPS, WebSocket, and the board as server): makes the test certificates,
                starts test servers here, flashes app_tests/integration, exits 0 on pass
+  ./run.sh integration stress
+               the same and the stress tests (3 HTTPS and 3 WSS connections at once),
+               built with the settings for many TLS connections (tools/sdkconfig.many_tls)
   ./run.sh integration espressif
                the same, with Espressif's HTTP client behind the kit's calls
   ./run.sh internet
@@ -62,7 +65,7 @@ Board settings (the app must call net_provision_serial)
                stream and compares every picture with the frames handed out;
                exit code 0 = the same
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
-               (ports 7781 to 7785; see tools/test_server.py)
+               (ports 7781 to 7785 and 7790; see tools/test_server.py)
   h2-server        run the HTTP/2 test server on this computer
                (port 7786 with TLS, 7787 without; see tools/h2_server.py)
   grpc-server      run the gRPC test server on this computer
@@ -138,8 +141,8 @@ esac
 # "./run.sh integration" = the integration tests, with the test servers on this computer.
 if [ "$1" = "integration" ] && [ $# -eq 1 ]; then
     set -- app_tests/integration integration
-elif [ "$1" = "integration" ] && [ "${2:-}" = "espressif" ]; then
-    set -- app_tests/integration integration espressif
+elif [ "$1" = "integration" ] && [ $# -eq 2 ]; then
+    set -- app_tests/integration integration "$2"
 elif [ "$1" = "internet" ] && [ $# -eq 1 ]; then
     # "./run.sh internet" = the tests against public web sites.
     set -- app_tests/internet internet
@@ -254,11 +257,6 @@ case "$CMD" in
     integration)
         PORT="$(find_port)"
         check_port_free "$PORT"
-        # "espressif": the same tests with Espressif's implementations behind the
-        # kit's calls (tools/sdkconfig.espressif), built into build_espressif/.
-        if [ "${1:-}" = "espressif" ]; then
-            use_build espressif -D KIT_ESPRESSIF=1
-        fi
         idf -p "$PORT" flash
         python "$ROOT/tools/integration.py" "$PORT"
         ;;

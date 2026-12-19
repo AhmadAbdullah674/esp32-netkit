@@ -6,10 +6,11 @@ Tests run on the ESP32 only. There is no build of the kit for the computer. Prog
 |---|---|---|
 | `app_tests/` | `./run.sh app_tests test` | the board; Wi-Fi credentials on it for the Wi-Fi tests, which are otherwise reported as ignored |
 | `app_tests/integration/` | `./run.sh integration` | the board on the same network as this computer |
+| the same, with the stress tests | `./run.sh integration stress` | as above |
 | `app_tests/internet/` | `./run.sh internet` | the board on a network with internet access |
 | `apps/camera_streamer/` | `./run.sh camera_streamer video-check [SECONDS]` | the app on the board, and ffmpeg on this computer |
 
-All four exit with 0 when they pass. The test projects end with `N Tests 0 Failures ...` from Unity and then `APP_TESTS DONE: PASS`.
+All of them exit with 0 when they pass. The test projects end with `N Tests 0 Failures ...` from Unity and then `APP_TESTS DONE: PASS`.
 
 ## Status on the board
 
@@ -17,8 +18,9 @@ What has run on hardware, and what has not.
 
 | Part | Last known result on a DevKit V1 |
 |---|---|
-| `app_tests` | 80 tests pass |
-| `integration` | 51 tests pass: 28 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC. One of them includes the checks made from the computer |
+| `app_tests` | 81 tests pass |
+| `integration` | 62 tests pass: 29 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC, 10 for WebSockets on one connection. One of them includes the checks made from the computer. The 2 stress tests are ignored here |
+| `integration stress` | all 64 tests pass |
 | `internet` | 2 tests pass |
 | `camera_streamer video-check` | passes |
 | Examples 01 to 13 | run on the board |
@@ -30,6 +32,8 @@ The date of these results is 19 December 2026, except for examples 01 to 08, whi
 - The 23 live tests passed with network reads cut into random small pieces, down to one byte at a time.
 - `net_http2` fetched pages from 11 public HTTP/2 servers (nghttpx, Google, Cloudflare, GitHub, Apache, Caddy, Fastly and others), with two requests on each connection and bodies of up to 1.4 MB.
 - The test servers were checked with `curl --http2`, `nghttp` and a `grpcio` client.
+
+**The same for `net_ws_h2`,** which has several tasks on one connection: `net_ws_h2.c` and `net_ws.c` were built twice for the computer, with ThreadSanitizer and with address and undefined-behaviour checking, together with the ten live tests (without TLS) and the stress tests. No error was found, also with reads and writes cut into random pieces. The tests that need nothing special from the server also passed against nghttpx 1.47 in front of `tools/test_server.py`. That build is not in the repo either. On the board, `13_ws_h2` also ran against Hypercorn 0.18, a web server that has nothing to do with the kit, over TLS.
 
 ## Device tests: `app_tests/`
 
@@ -58,6 +62,14 @@ Put a test here only if it cannot work on loopback. `tools/integration.py` makes
 | 7788, 7789 | `tools/grpc_server.py` (Google's `grpcio`) | gRPC over TLS, and without TLS |
 
 In the test code the ports are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
+
+`test_server.py` and `h2_server.py` share the server's side of a WebSocket, `tools/ws_session.py`, so both kinds of connection are tested with the same messages.
+
+**Stress tests** (`test_stress_live.c`): three HTTPS and three WSS connections to the computer are open at the same time, and six tasks send and receive on them for 20 seconds. Every byte that comes back is compared, with data that differs for each connection and message, so a mix-up would be noticed. One of the HTTPS connections is closed and opened again after every 10 requests, so that TLS handshakes happen under full load. At the end all six connections must still work. The second test is the same with the three WebSockets on one connection.
+
+`Task watchdog got triggered` with a backtrace may appear during these tests. It means that the processor was busy for 5 s without a pause. It is a report, not a crash.
+
+They need the settings in `tools/sdkconfig.many_tls` and are ignored without them. `./run.sh integration stress` builds with these settings into `build_stress/` and runs all integration tests, so the other tests are repeated with them too. What happens with the default settings, and the figures of both, are in [measurements.md](measurements.md#many-tls-connections-at-once).
 
 In one test the roles are swapped: the board serves on 8080 (plain) and 8443 (TLS) and prints `SERVER TEST READY <ip> <ports>`. `integration.py` then runs `tools/board_client.py` against it and reports through `GET /done?ok=1`. On macOS the terminal program needs the Local Network permission for that; a refusal shows as `No route to host`.
 

@@ -13,6 +13,7 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    |---|---|
    | any component | `./run.sh app_tests test` |
    | a network component, or `net_wifi` | also `./run.sh integration` |
+   | `net_tls`, `net_ws_h2`, or the memory a connection takes | also `./run.sh integration stress` |
    | TLS certificate checks, DNS, large reply headers | also `./run.sh internet` |
    | `frame_src`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | also `./run.sh camera_streamer flash`, then `./run.sh camera_streamer video-check` (needs ffmpeg) |
 
@@ -28,6 +29,7 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    |---|---|
    | `...:LINE:<test name>:FAIL: <reason>` | an assertion; start at that line. The text often comes from `net_last_error()` |
    | `Guru Meditation Error` and `Backtrace:` | a crash: `./run.sh app_tests decode 0x400d... 0x400d...` gives file and line |
+   | `Task watchdog got triggered` and `Backtrace:` | not a crash: one core was busy for 5 s. Normal during the stress tests; elsewhere look for a task that never waits |
    | `no test result within ... s` | a hang, or a board that restarts again and again; the last test named in the output is the place to look |
    | stack overflow, or a crash in unrelated code | look at `stack_free` in the `[diag]` lines, and at `./analyze.sh app_tests stack` |
    | `is in use by ...` | another program holds the serial port; ask the user to close it, do not stop it yourself |
