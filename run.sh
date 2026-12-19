@@ -100,7 +100,8 @@ Debug
                flash, open the monitor. In the monitor:
                  Ctrl+C   stop the program and open GDB
                  a crash  opens GDB at the faulting line
-  gdb          attach GDB to a board already running a debug build
+  gdb          stop a board that runs a debug build and attach GDB to it. The
+               board stays stopped afterwards: reset it to run again
   decode ADDR...   turn crash addresses (0x400d....) into function, file:line
   tasks-help   GDB commands worth knowing
 
@@ -345,7 +346,14 @@ import serial, sys, time
 s = serial.Serial()
 s.port, s.baudrate, s.dtr, s.rts = sys.argv[1], 115200, False, False
 s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
-        "$(chip_tool gdb)" -ex "set serial baud 115200" -ex "target remote $PORT" "$ELF"
+        # On macOS GDB needs the "cu." name of the port. Opening the "tty." name
+        # waits for a modem signal that these boards never give: GDB hangs, and
+        # the port stays busy until the board is plugged in again.
+        GDB_PORT="$PORT"
+        case "$PORT" in
+            /dev/tty.*) [ ! -e "/dev/cu.${PORT#/dev/tty.}" ] || GDB_PORT="/dev/cu.${PORT#/dev/tty.}" ;;
+        esac
+        "$(chip_tool gdb)" -ex "set serial baud 115200" -ex "target remote $GDB_PORT" "$ELF"
         ;;
     decode)
         [ $# -ge 1 ] || fail "Give the addresses from the crash, e.g.: ./run.sh $APP decode 0x400d1234 0x400d5678"
