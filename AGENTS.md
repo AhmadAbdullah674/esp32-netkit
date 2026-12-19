@@ -52,7 +52,8 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 
 ## Coding rules
 
-- C only, 4-space indentation, opening brace of a function on its own line. Follow the file you are in.
+- Components and examples are C only. A user's own app may be C++, so keep the `extern "C"` guard in every public header and nothing in it that C++ does not accept.
+- 4-space indentation, opening brace of a function on its own line. Follow the file you are in.
 - New source files, scripts and build files start with the two SPDX lines the others have (Apache-2.0). Code from another project keeps its own notice.
 - A public header starts with a comment that says what the component does and shows typical use. Every function has a short comment in plain words, including what it returns on failure.
 - Calls that can fail return `bool`, `NULL` or a negative number. The reason is a plain sentence from `net_last_error()` (network components) or the component's own `..._last_error()`.

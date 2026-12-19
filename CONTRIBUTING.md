@@ -17,7 +17,7 @@ Wi-Fi credentials: `./run.sh 04_wifi` asks for them once and stores them on the 
 
 ## Rules for the code
 
-- C, no C++ and no Arduino. Follow the style of the file you are in.
+- The kit's components and examples are written in C, without Arduino. Your own apps can be C++: the public headers have `extern "C"` guards. Follow the style of the file you are in.
 - Apps call the kit's components, not FreeRTOS or `esp_*` functions.
 - `h264_ipcm`, `fmp4` and `video` are plain C without operating system calls; keep them so.
 - Small beats complete. If a change adds noticeable flash, give the difference: `./analyze.sh <app> size-save` before, `./analyze.sh <app> size-diff` after.
