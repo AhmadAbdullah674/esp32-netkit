@@ -17,7 +17,8 @@ Several apps on one board, with a choice of which one boots.
 - Add rollback: the new app must confirm it works, otherwise the bootloader returns to the previous one.
 
 ### More boards
-- ESP32-S3 (N8R8) and ESP32-WROVER (PSRAM) board default files.
+- Run the tests on an ESP32-S3-DevKitC-1. `boards/esp32s3_devkitc` builds and has not been on hardware.
+- A board folder for ESP32-WROVER (PSRAM), and a first try with a RISC-V chip.
 - The S3 can also run Espressif's software H.264 encoder, which compresses.
 
 ### Protecting stored secrets
@@ -77,14 +78,6 @@ Other work:
 
 ### HTTP/2, gRPC, protobuf
 
-Written and compiled in December 2026 without a board (status: [docs/testing.md](docs/testing.md#status-on-the-board)). Still to do on the board:
-
-- Run `./run.sh app_tests test`: 4 protobuf tests are new (`test_nanopb.c`).
-- Run `./run.sh integration`: 14 HTTP/2 and 9 gRPC tests are new (`test_net_http2_live.c`, `test_net_grpc_live.c`). They pass on the computer with stand-ins for the board's network layer; `net_tls_open_alpn` on mbedTLS has only been compiled.
-- Run `09_http2`, `10_grpc` and `11_protobuf` on the board and replace the "expected output" in their READMEs, which comes from the computer.
-- Write the measured figures into [docs/measurements.md](docs/measurements.md): heap per open HTTP/2 client (worked out as 23 KB), time to connect, time per gRPC call, speed of a 200 KB download and an 80 KB upload, stack headroom of the main task. The tests print all of these.
-- Run `./setup.sh` from start to end on a machine without the kit. Its new steps (nghttp2, nanopb, `.tools/kit_env`) were run only by themselves, in a scratch folder.
-
 Left out so far, to stay small:
 
 - nghttp2 keeps a 16 KB send buffer per connection whatever the app sends (`NGHTTP2_MAX_PAYLOADLEN` in `nghttp2_frame.h`, not a setting). A 4 KB buffer would save 12 KB of heap per connection; it needs a patch to nghttp2, or a request to its authors for an option.
@@ -103,6 +96,7 @@ Left out so far, to stay small:
 
 ## Nice-to-haves
 
+- **Linux:** run `setup.sh` from start to end on a Linux machine, and the tests with a board. So far both were done on macOS only.
 - **CI:** GitHub Actions builds every example and `app_tests` on each commit.
 - **Docker / devcontainer** image for a no-install setup (flashing from Docker on macOS is awkward).
 - **Core dump to flash:** save a crash for later inspection with `idf.py coredump-info`. The 64 KB `coredump` partition is already reserved; enable it in the config and add a `run.sh` command.

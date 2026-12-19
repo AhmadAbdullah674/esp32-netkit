@@ -62,21 +62,19 @@ The first time, macOS may ask whether Python may accept incoming connections: al
 
 ## Expected output
 
-Not yet run on a board. These lines come from the same `main.c` built for the computer and run against the same server; only the address is changed to what a board would show. On the board the times will be longer (the TLS handshake at the start alone takes about 2 s there), and every tenth call is followed by a heap and stack report.
-
 ```
 gRPC channel to https://192.168.x.x:7788 open
-SayHello("esp32 #1"): "Hello, esp32 #1!", greeting number 1, 11 ms
-SayHello("esp32 #2"): "Hello, esp32 #2!", greeting number 2, 5 ms
-SayHello("esp32 #3"): "Hello, esp32 #3!", greeting number 3, 5 ms
+SayHello("esp32 #1"): "Hello, esp32 #1!", greeting number 1, 40 ms
+SayHello("esp32 #2"): "Hello, esp32 #2!", greeting number 2, 38 ms
+SayHello("esp32 #3"): "Hello, esp32 #3!", greeting number 3, 29 ms
 ```
 
-Stop the server with Ctrl+C and the calls fail with a gRPC status; start it again and the next call connects by itself (the server counts from 1 again):
+Every tenth call is followed by a heap and stack report. Stop the server with Ctrl+C and the calls fail with a gRPC status. Start it again and the next call connects by itself, which takes 2 to 3 s because of the TLS handshake (the server counts from 1 again):
 
 ```
 SayHello failed: UNAVAILABLE: connection refused
 SayHello failed: UNAVAILABLE: connection refused
-SayHello("esp32 #5"): "Hello, esp32 #5!", greeting number 1, 16 ms
+SayHello("esp32 #7"): "Hello, esp32 #7!", greeting number 1, 2702 ms
 ```
 
 ## When a call fails
@@ -114,7 +112,7 @@ Measured in this example's build (ESP-IDF v6.0, the kit's default settings):
 | `net_grpc` | 1.9 KB |
 | whole example | 988 KB |
 
-RAM: what an HTTP/2 connection takes (about 23 KB of heap, plus about 23 KB for TLS; see `09_http2`), and during a call one block the size of the encoded request. The reply is decoded as it arrives, without a copy of the whole message. Not measured on a board yet.
+RAM: an open channel takes about 50 KB of heap with TLS (measured on the board; most of it is the HTTP/2 connection, see `09_http2`), and during a call one block the size of the encoded request. The reply is decoded as it arrives, without a copy of the whole message.
 
 ## Things to try
 

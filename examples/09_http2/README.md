@@ -21,23 +21,21 @@ The first time, macOS may ask whether Python may accept incoming connections: al
 
 ## Expected output
 
-Not yet run on a board. These lines come from the same `main.c` built for the computer and run against the same server; only the address is changed to what a board would show. On the board the times will be longer (a TLS handshake alone takes about 2 s there), and every tenth round is followed by a heap and stack report.
-
 ```
 GET https://192.168.x.x:7786/hello: status 200, 34 bytes: hello from the HTTP/2 test server
 HTTP/2 connection open
-POST /echo #1: status 200, application/json, body {"seq": 1}, 1 ms
+POST /echo #1: status 200, application/json, body {"seq": 1}, 24 ms
 GET /trailers: status 200, 30 bytes, trailer x-length: 30
-POST /echo #2: status 200, application/json, body {"seq": 2}, 3 ms
+POST /echo #2: status 200, application/json, body {"seq": 2}, 22 ms
 GET /trailers: status 200, 30 bytes, trailer x-length: 30
 ```
 
-Stop the server with Ctrl+C and the board reports it. Start the server again and the next round connects by itself:
+Every tenth round is followed by a heap and stack report. Stop the server with Ctrl+C and the board reports it. Start the server again and the next round connects by itself, which takes about 2 s because of the TLS handshake:
 
 ```
 Failed: connection refused. Is the server running? Trying again in 5 s
 Failed: connection refused. Is the server running? Trying again in 5 s
-POST /echo #5: status 200, application/json, body {"seq": 5}, 9 ms
+POST /echo #7: status 200, application/json, body {"seq": 7}, 2311 ms
 GET /trailers: status 200, 30 bytes, trailer x-length: 30
 ```
 
@@ -63,7 +61,7 @@ Measured in this example's build (ESP-IDF v6.0, the kit's default settings):
 
 For comparison, the HTTP/1.1 client `net_http` is 3.7 KB.
 
-RAM, per open connection: about 23 KB of heap (16 KB of it is a send buffer inside nghttp2 whose size is fixed), against 2.2 KB for `net_http`. TLS adds about 23 KB to either. The HTTP/2 figure comes from structure sizes in the build, the TLS figure from the HTTP/1.1 measurements on the board. The integration tests print the figure for a real connection; they have not been run on a board yet.
+RAM, per open connection, measured on the board: 28 KB of heap without TLS and 50 KB with it. 16 KB of that is a send buffer inside nghttp2 whose size is fixed. An HTTP/1.1 client (`net_http`) over TLS takes 25 KB.
 
 ## Things to try
 

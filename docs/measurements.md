@@ -113,9 +113,17 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 
 nghttp2's build settings make the integration binary 16.8 KB smaller than the kit's defaults would: 11.2 KB from `-Os` and 5.5 KB from leaving out the assertion texts. Leaving out the assertions altogether would save another 1.1 KB and was not done.
 
-### RAM (worked out, not measured)
+### RAM
 
-An open `http2_client_t` takes 23.2 KB of heap:
+Measured on the board on 19 December 2026, in the integration tests:
+
+| | Heap |
+|---|---|
+| An open `http2_client_t` without TLS | 28.2 KB |
+| The same with TLS | 49.8 KB |
+| A gRPC channel over TLS, after 20 calls | 50.1 KB |
+
+Where the memory goes. These parts are `sizeof` values from the ESP32 build and add up to 23.2 KB; the rest of the measured figure is the TCP connection and what header compression remembers:
 
 | | |
 |---|---|
@@ -124,9 +132,19 @@ An open `http2_client_t` takes 23.2 KB of heap:
 | Two header tables | 1 KB |
 | nghttp2's send buffer, whose size is fixed in nghttp2 (`NGHTTP2_MAX_PAYLOADLEN`) | 16.4 KB |
 
-Header compression adds what it remembers: up to 4096 bytes of header text for received headers (about 5 KB of heap) and 512 bytes for sent ones. A TLS connection adds about 23 KB.
+Header compression remembers up to 4096 bytes of header text for received headers (about 5 KB of heap) and 512 bytes for sent ones.
 
-The sizes are `sizeof` values read from the ESP32 build with GDB, and the list of allocations seen in a build for the computer. The live tests print the real figures when they run on a board.
+### Speed
+
+Board to a computer on the same network, over Wi-Fi, default buffers, measured on 19 December 2026:
+
+| | Without TLS | With TLS |
+|---|---|---|
+| HTTP/2 download, 200 KB | 2.3 Mbit/s | 2.2 Mbit/s |
+| HTTP/2 upload, 80 KB | 2.8 Mbit/s | 1.8 Mbit/s |
+
+- Opening an HTTP/2 connection with TLS took 1.7 s, and a gRPC channel with TLS 2.0 s.
+- A gRPC call on an open TLS channel took 25 ms (mean of 20).
 
 ## Video
 

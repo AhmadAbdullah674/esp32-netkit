@@ -17,25 +17,19 @@ What has run on hardware, and what has not.
 
 | Part | Last known result on a DevKit V1 |
 |---|---|
-| `app_tests` without the protobuf tests | 76 tests pass (18 December 2026) |
-| `app_tests`, the 4 protobuf tests (`test_nanopb.c`) | written and compile; **not run on the board yet** |
-| `integration`: sockets, HTTP, WebSocket, server | 28 tests pass, and 28 checks made from the computer |
-| `integration`: HTTP/2 (14 tests) | written and compile; **not run on the board yet** |
-| `integration`: gRPC (9 tests) | written and compile; **not run on the board yet** |
+| `app_tests` | 80 tests pass |
+| `integration` | 51 tests pass: 28 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC. One of them includes the checks made from the computer |
 | `internet` | 2 tests pass |
 | `camera_streamer video-check` | passes |
-| Examples 01 to 08 | run on the board |
-| Examples `09_http2`, `10_grpc`, `11_protobuf` | compile; **not run on the board yet**. The output in their READMEs comes from a build for the computer |
+| Examples 01 to 12 | run on the board |
 
-**How the HTTP/2 and gRPC code was checked without a board.** `net_http2.c`, `net_grpc.c`, nghttp2, nanopb and the two live test files were built once for the computer, with stand-ins for `net_conn`, `osal` and Unity's `TEST_CASE`, TLS through OpenSSL (held to TLS 1.2 and `ECDHE-ECDSA-AES128-GCM-SHA256`), and address and undefined-behaviour checking on. That build is not in the repo.
+The date of these results is 19 December 2026, except for examples 01 to 08, which ran earlier that month.
 
-- The 23 live tests passed against the two test servers, also with network reads cut into random small pieces, down to one byte at a time.
-- The 4 protobuf tests passed. Their reference bytes come from Google's protobuf library.
+**A second check of the HTTP/2 and gRPC code.** `net_http2.c`, `net_grpc.c`, nghttp2, nanopb and the two live test files were also built once for the computer, with stand-ins for `net_conn`, `osal` and Unity's `TEST_CASE`, TLS through OpenSSL, and address and undefined-behaviour checking on. That build is not in the repo. It covered what is hard to do on a board:
+
+- The 23 live tests passed with network reads cut into random small pieces, down to one byte at a time.
 - `net_http2` fetched pages from 11 public HTTP/2 servers (nghttpx, Google, Cloudflare, GitHub, Apache, Caddy, Fastly and others), with two requests on each connection and bodies of up to 1.4 MB.
 - The test servers were checked with `curl --http2`, `nghttp` and a `grpcio` client.
-- The `main.c` of the three examples ran with stand-ins for storage and Wi-Fi.
-
-This does not cover `net_tls_open_alpn()` on mbedTLS, or timing and memory on the ESP32.
 
 ## Device tests: `app_tests/`
 

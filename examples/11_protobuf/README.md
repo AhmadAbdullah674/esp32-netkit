@@ -65,19 +65,7 @@ Press the board's EN button (or Ctrl+T Ctrl+R in the monitor) to start it again 
 
 ## Expected output
 
-Not yet run on a board. These lines come from the same `main.c` built for the computer, with the same generated files; the structure has the same size (72 bytes) on both.
-
-First start:
-
-```
-No stored reading yet: this is the first start
-New   : #1 from "kitchen", 20.5 C, history, id 30 ae a4 01 02 03
-Encoded in 24 bytes (at most 86; the C structure is 72):
-  080112076b69746368656e1d0000a441320630aea4010203
-Stored as demo/reading.pb. Reset the board to see it read back.
-```
-
-Third start:
+The first start says `No stored reading yet: this is the first start` and stores reading #1. After two more resets:
 
 ```
 Stored: #2 from "kitchen", 21.0 C, history 205, id 30 ae a4 01 02 03
@@ -85,7 +73,10 @@ New   : #3 from "kitchen", 21.5 C, history 205 210, id 30 ae a4 01 02 03
 Encoded in 30 bytes (at most 86; the C structure is 72):
   080312076b69746368656e1d0000ac412a049a03a403320630aea4010203
 Stored as demo/reading.pb. Reset the board to see it read back.
+[diag] heap free=295488 min=290508 largest_block=163840 (bytes)
 ```
+
+A list of the tasks and their free stack follows.
 
 ## Tools on the computer
 
