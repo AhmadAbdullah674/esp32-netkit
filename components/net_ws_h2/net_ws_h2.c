@@ -14,10 +14,11 @@
  * tasks that use the WebSockets send directly.
  *
  * One lock guards the connection, the nghttp2 session and all streams.
- * Nobody holds it while waiting for the network, neither for data nor for
- * room to send. When the network takes no more, the rest of the frame stays
- * in h2->out. One task waits for room and goes on from there, for all: one
- * that has something to send itself, or the receiving task.
+ * Tasks get it in the order in which they asked for it, whatever their
+ * priority. Nobody holds it while waiting for the network, neither for data
+ * nor for room to send. When the network takes no more, the rest of the
+ * frame stays in h2->out. One task waits for room and goes on from there,
+ * for all: one that has something to send itself, or the receiving task.
  *
  * Receiving: the server may send only as much as fits into a stream's
  * buffer, and gets permission for more when the app has read. For the
@@ -47,7 +48,7 @@
 #define SEND_TABLE_SIZE  512    /* header compression: memory for request headers already sent */
 #define TASK_STACK       4096
 #define TASK_PRIORITY    6      /* above the tasks that use the WebSockets */
-#define TURN_WAIT_MS     20     /* see lock() */
+#define LINE_PLACES      8      /* tasks that can wait in line for the lock at a time, see lock() */
 #define WAIT_SLICE_MS    200    /* longest wait for the network without a look at what else has changed */
 #define END_WAIT_MS      500    /* for the server to end its side of a stream */
 
@@ -78,8 +79,13 @@ typedef struct stream {
 struct ws_h2 {
     net_conn_t *conn;
     nghttp2_session *session;
-    osal_mutex_t lock;
-    osal_mutex_t turn;          /* held while waiting for the lock, see lock() */
+    osal_mutex_t guard;         /* held for a moment only: guards held and the line */
+    bool held;                  /* a task has the lock */
+    osal_queue_t place[LINE_PLACES];    /* one item: the lock is handed to the task waiting here */
+    uint8_t line[LINE_PLACES];  /* the places of the waiting tasks, first come first, a ring */
+    uint8_t line_start;
+    uint8_t line_len;
+    uint8_t places_used;        /* one bit for each place */
     osal_queue_t task_done;     /* one item: the receiving task has ended */
     uint32_t timeout_ms;
     bool tls;
@@ -112,23 +118,69 @@ static uint32_t ms_left(uint64_t deadline)
     return now < deadline ? (uint32_t)(deadline - now) : 0;
 }
 
-/* A task that gives the lock back and wants it again at once would get it
- * before tasks that have been waiting for it. So tasks wait in line: only
- * the first one waits for the lock itself. The others do not stay in line
- * for long, though, because whoever waits for the lock itself lends its
- * priority to the task that holds it. */
+/* The lock is handed on in the order in which tasks asked for it.
+ * FreeRTOS gives a mutex to the waiting task with the highest priority, and
+ * a task that gives it back and wants it again at once gets it before the
+ * others. On the board, a task of priority 1 next to two of priority 3 and 4
+ * that sent all the time waited up to 1.3 s for a mutex that nobody held for
+ * more than 12 ms, while the others took it 475 times. So the lock here is
+ * not a mutex: unlock() hands it straight to the first task in line. Each
+ * waiting task has a place of its own, a queue on which it waits. If more
+ * tasks wait than there are places, the others try again at the next tick
+ * (10 ms unless CONFIG_FREERTOS_HZ is raised), and only they can be passed.
+ *
+ * What a mutex does and this lock does not: lend the task that holds it the
+ * priority of those that wait. A task that has the lock and is kept from
+ * running, because tasks of higher priority are busy with other work, holds
+ * up every task that waits for the lock, the receiving task too. The lock
+ * is held for moments only (the 12 ms above), never across a wait. */
+_Static_assert(LINE_PLACES <= 8, "places_used has one bit for each place");
+
 static void lock(ws_h2_t *h2)
 {
-    bool first = osal_mutex_lock(h2->turn, TURN_WAIT_MS);
-    osal_mutex_lock(h2->lock, OSAL_WAIT_FOREVER);
-    if (first) {
-        osal_mutex_unlock(h2->turn);
+    for (;;) {
+        osal_mutex_lock(h2->guard, OSAL_WAIT_FOREVER);
+        if (!h2->held) {
+            h2->held = true;
+            osal_mutex_unlock(h2->guard);
+            return;
+        }
+        int place = -1;
+        for (int i = 0; i < LINE_PLACES && place < 0; i++) {
+            place = (h2->places_used & (1u << i)) ? -1 : i;
+        }
+        if (place >= 0) {
+            h2->places_used |= (uint8_t)(1u << place);
+            h2->line[(h2->line_start + h2->line_len) % LINE_PLACES] = (uint8_t)place;
+            h2->line_len++;
+        }
+        osal_mutex_unlock(h2->guard);
+        if (place < 0) {
+            osal_sleep_ms(1);
+            continue;
+        }
+        uint8_t one;
+        osal_queue_recv(h2->place[place], &one, OSAL_WAIT_FOREVER);    /* now this task has the lock */
+        osal_mutex_lock(h2->guard, OSAL_WAIT_FOREVER);
+        h2->places_used &= (uint8_t)~(1u << place);
+        osal_mutex_unlock(h2->guard);
+        return;
     }
 }
 
 static void unlock(ws_h2_t *h2)
 {
-    osal_mutex_unlock(h2->lock);
+    osal_mutex_lock(h2->guard, OSAL_WAIT_FOREVER);
+    if (h2->line_len > 0) {
+        const uint8_t one = 1;
+        uint8_t place = h2->line[h2->line_start];
+        h2->line_start = (uint8_t)((h2->line_start + 1) % LINE_PLACES);
+        h2->line_len--;
+        osal_queue_send(h2->place[place], &one, OSAL_NO_WAIT);     /* held stays true: it is handed on */
+    } else {
+        h2->held = false;
+    }
+    osal_mutex_unlock(h2->guard);
 }
 
 /* ---- Everything from here to "The receiving task" runs with the lock held */
@@ -866,8 +918,10 @@ static void destroy(ws_h2_t *h2)
     nghttp2_session_del(h2->session);       /* NULL is fine, here and below */
     net_conn_close(h2->conn);
     osal_queue_delete(h2->task_done);
-    osal_mutex_delete(h2->turn);
-    osal_mutex_delete(h2->lock);
+    for (int i = 0; i < LINE_PLACES; i++) {
+        osal_queue_delete(h2->place[i]);
+    }
+    osal_mutex_delete(h2->guard);
     free(h2);
 }
 
@@ -964,10 +1018,13 @@ ws_h2_t *ws_h2_open(const char *url, uint32_t timeout_ms)
     } else {
         snprintf(h2->authority, sizeof(h2->authority), "%s:%u", u.host, (unsigned)u.port);
     }
-    h2->lock = osal_mutex_create();
-    h2->turn = osal_mutex_create();
+    h2->guard = osal_mutex_create();
     h2->task_done = osal_queue_create(1, 1);
-    bool ok = h2->lock != NULL && h2->turn != NULL && h2->task_done != NULL;
+    bool ok = h2->guard != NULL && h2->task_done != NULL;
+    for (int i = 0; i < LINE_PLACES; i++) {
+        h2->place[i] = osal_queue_create(1, 1);
+        ok = ok && h2->place[i] != NULL;
+    }
     if (!ok) {
         net_set_error("out of memory");
     }
