@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_http_server - small HTTP/1.1 server on this device, for http:// and
  * https://, with WebSocket (ws:// and wss://) on the same port.

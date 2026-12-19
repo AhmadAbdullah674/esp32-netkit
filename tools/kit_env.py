@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """The kit's own Python environment, .tools/kit_env, and programs run in it.
 
 ESP-IDF's Python environment cannot hold current versions of some packages

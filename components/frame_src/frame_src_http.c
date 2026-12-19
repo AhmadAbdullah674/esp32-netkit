@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * frame_src_http: frames fetched from a computer on the network, which
  * stands in for the camera (tools/frame_server.py makes them with ffmpeg).

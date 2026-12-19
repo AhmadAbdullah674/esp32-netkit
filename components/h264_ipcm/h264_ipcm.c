@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* h264_ipcm implementation: the bits of an H.264 Baseline stream made of
  * I_PCM (plain samples) and skipped macroblocks. Field names in the
  * comments are those of the H.264 standard (ITU-T H.264, section 7.3). */

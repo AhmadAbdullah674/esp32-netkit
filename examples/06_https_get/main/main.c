@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * 06_https_get - fetch pages over HTTP and HTTPS.
  *

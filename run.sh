@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+#
 # Build, flash, inspect and debug an app.
 #
 #   ./run.sh list

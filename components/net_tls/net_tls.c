@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_tls implementation: mbedTLS 4 (PSA crypto) over a non-blocking socket. */
 
 #include "net_tls.h"

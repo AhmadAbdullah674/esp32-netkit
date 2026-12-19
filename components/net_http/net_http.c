@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http, this repo's own client: HTTP/1.1 over net_conn (plain TCP or TLS).
  * Built unless CONFIG_NET_HTTP_IMPL_ESPRESSIF is set. */
 

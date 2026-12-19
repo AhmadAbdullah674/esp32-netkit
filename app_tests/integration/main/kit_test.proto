@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+// SPDX-License-Identifier: Apache-2.0
+
 // The service the live gRPC tests call. tools/grpc_server.py on the
 // computer implements it; test_net_grpc_live.c on the board calls it.
 syntax = "proto3";

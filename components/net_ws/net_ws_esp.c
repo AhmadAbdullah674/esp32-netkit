@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_ws on Espressif's WebSocket transport: ws_connect() and the calls on
  * the connections it makes, mapped onto ESP-IDF's tcp_transport

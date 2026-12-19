@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # nghttp2: HTTP/2 framing and header compression.
 #
 # A plain C library, not an ESP-IDF component, so this file says how to

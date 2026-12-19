@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Answer the setup prompts of a board running net_provision.
 
 Usage: board_setup.py PORT [--wifi FILE] [--set KEY=VALUE]... [--mac MODE]

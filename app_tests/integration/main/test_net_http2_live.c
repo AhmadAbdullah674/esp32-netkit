@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http2 against the HTTP/2 test server on the computer
  * (tools/h2_server.py), and against the HTTP/1.1 one (tools/test_server.py)
  * to see that a server without HTTP/2 is refused. Wi-Fi is already connected. */

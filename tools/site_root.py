@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Find the root certificate(s) that a web site's certificate leads back to.
 
 The board accepts a TLS server only if its certificate was issued, directly

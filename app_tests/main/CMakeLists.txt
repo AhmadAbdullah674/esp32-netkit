@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # The TLS tests need the test certificates (certs/, git-ignored). Make them
 # if they are missing. Not during ESP-IDF's first pass over this file, which
 # only collects component names.

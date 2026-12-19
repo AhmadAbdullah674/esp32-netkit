@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Symbol reports for analyze.sh, read from `nm -S -C -l` output on stdin.
 
   symtool.py symbols ROOT N [PATTERN]

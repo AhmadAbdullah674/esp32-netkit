@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # The server behind the calls is chosen in menuconfig ("Kit: HTTP server").
 if(CONFIG_NET_HTTP_SERVER_IMPL_ESPRESSIF)
     set(server "net_http_server_esp.c")

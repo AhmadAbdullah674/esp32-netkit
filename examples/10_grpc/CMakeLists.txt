@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 cmake_minimum_required(VERSION 3.22)
 
 # Repo components, board settings and configuration defaults.

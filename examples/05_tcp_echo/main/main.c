@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * 05_tcp_echo - talk to a server on your computer over TCP and UDP.
  *

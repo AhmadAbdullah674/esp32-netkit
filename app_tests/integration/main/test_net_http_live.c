@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http and net_tls against the test servers on the computer
  * (tools/test_server.py). Wi-Fi is already connected. */
 

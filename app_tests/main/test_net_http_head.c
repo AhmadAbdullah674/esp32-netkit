@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * Two details of the HTTP client that the internet tests rely on: the
  * reply's status line and headers as the server sent them, and a

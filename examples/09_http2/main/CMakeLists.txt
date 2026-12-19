@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # The example talks to the test server on your computer over TLS, so it
 # needs the kit's test root certificate (certs/root_ca.pem, git-ignored).
 # Make it if it is missing. Not during ESP-IDF's first pass over this file,

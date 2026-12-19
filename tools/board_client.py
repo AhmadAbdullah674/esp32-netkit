@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Check the HTTP and WebSocket server running on the board, from this computer.
 
 Usage: board_client.py BOARD_ADDRESS [--http 8080] [--https 8443]

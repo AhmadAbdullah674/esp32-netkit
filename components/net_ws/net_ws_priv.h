@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* Shared between the parts of net_ws: the kit's framing (net_ws.c) and, when
  * CONFIG_NET_WS_IMPL_ESPRESSIF is set, the client on Espressif's transport
  * (net_ws_esp.c).

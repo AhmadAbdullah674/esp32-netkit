@@ -21,5 +21,5 @@ Nothing else in the pipeline changes: `camera_streamer` picks the source in one 
 - A whole 320 x 240 frame in YUYV is 154 KB and does not fit in memory (largest free block about 110 KB). The driver must hand the frame over in strips of 16 lines as they arrive from the I2S DMA buffers; that is why `read` exists instead of "give me the frame". At 160 x 120 (38 KB) the stock `esp32-camera` driver with one frame buffer would do for a first step.
 - Slow the sensor's clock so that lines arrive no faster than the pipeline sends them. If a strip is not taken in time, return false from `read`: the pipeline finishes the picture in grey and sends a full picture next.
 - The byte order must be Y0 U Y1 V. The OV2640 can deliver other orders (UYVY); set the register for YUYV or swap in the driver.
-- The camera uses GPIO 13 and 14, so there is no JTAG while it is attached.
+- Pins, power and pull-ups: see the pin map in `docs/video.md`. The camera uses GPIO 13 and 14, so there is no JTAG while it is attached.
 - Third-party code (`espressif/esp32-camera` for the sensor setup) is fetched by `setup.sh` into `third_party/` like the other libraries, not by the component manager.

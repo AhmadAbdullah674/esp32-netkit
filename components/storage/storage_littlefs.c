@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* storage implementation: LittleFS in the "app_data" partition, through ESP-IDF's VFS. */
 
 #include "storage.h"

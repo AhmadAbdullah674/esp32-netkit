@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* Shared between the two builds of net_http_server (net_http_server.c, the
  * kit's own, and net_http_server_esp.c, on Espressif's esp_http_server):
  * the parts that do not depend on who reads the request. All of it is

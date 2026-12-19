@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Run the internet tests (app_tests/internet): the board against public web sites.
 
 Usage: internet.py PORT [--root FILE] [--timeout SECONDS]

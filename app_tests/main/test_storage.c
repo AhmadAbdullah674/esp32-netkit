@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* On-device tests for components/storage. They use the folder "t/" and the
  * settings "t.*" only, and leave other stored data alone. */
 
@@ -204,9 +207,9 @@ TEST_CASE("settings: bad keys are rejected", "[storage]")
     TEST_ASSERT_FALSE(storage_kv_get(NULL, value, sizeof(value)));
 }
 
-TEST_CASE("Wi-Fi credentials and a certificate fit their planned places", "[storage]")
+TEST_CASE("Wi-Fi credentials and a certificate fit their places", "[storage]")
 {
-    /* Sizes as they will be used later: SSID up to 32, password up to 63,
+    /* Sizes as net_wifi and net_tls use them: SSID up to 32, password up to 63,
      * a PEM root certificate around 2 KB. */
     char pass[64], back[64];
     memset(pass, 'p', 63);

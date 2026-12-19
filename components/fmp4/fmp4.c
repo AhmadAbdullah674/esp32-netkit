@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* fmp4 implementation: the boxes of a fragmented MP4 file with one H.264
  * video track (ISO/IEC 14496-12 and 14496-15). A box is a 4-byte size, a
  * 4-letter name, and its contents, which may be more boxes. */

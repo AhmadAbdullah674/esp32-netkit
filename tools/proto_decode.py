@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Show what an encoded protobuf message contains.
 
 Usage: proto_decode.py FILE.proto MESSAGE HEX...

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_socket against a real network: test servers on the computer
  * (tools/echo_server.py) and public DNS. Wi-Fi is already connected. */
 

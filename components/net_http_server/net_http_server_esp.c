@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_http_server on Espressif's esp_http_server (and esp_https_server for
  * TLS): the calls of net_http_server.h, mapped onto ESP-IDF's server.

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http2: HTTP/2 client over net_conn (plain TCP or TLS).
  *
  * nghttp2 does the HTTP/2 work in memory: it turns requests into bytes to

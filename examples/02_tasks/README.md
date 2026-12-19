@@ -9,9 +9,7 @@ producer (core 1) --queue--> consumer (core 0)
 ## Run
 
 ```bash
-. ../../env.sh
-idf.py set-target esp32        # first time only
-idf.py -p /dev/tty.usbserial-0001 flash monitor
+./run.sh 02_tasks             # build, flash, open the monitor (Ctrl+] exits)
 ```
 
 ## Expected output

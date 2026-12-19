@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """HTTP, HTTPS, WebSocket (ws:// and wss://) test servers for the board.
 
 Usage: test_server.py [--port 7781]

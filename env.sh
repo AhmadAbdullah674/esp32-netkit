@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # Activate the ESP-IDF environment in the current shell.
 #
 #   . ./env.sh

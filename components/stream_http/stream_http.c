@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* stream_http implementation. See stream_http.h.
  *
  * Two kinds of task meet here. Each viewer's connection has its task (the

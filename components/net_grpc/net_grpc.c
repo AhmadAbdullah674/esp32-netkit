@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_grpc: unary gRPC calls over net_http2.
  *
  * On the wire a gRPC call is an HTTP/2 POST to "/package.Service/Method".
@@ -24,7 +27,7 @@
 #endif
 
 #define PREFIX_LEN  5
-#define USER_AGENT  "grpc-c-esp32kit/1.0"
+#define USER_AGENT  "grpc-c-esp32-netkit/1.0"
 
 struct grpc_channel {
     http2_client_t *http;

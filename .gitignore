@@ -23,8 +23,15 @@ sdkconfig
 # Third-party components fetched by setup.sh
 third_party/
 
-# Local Wi-Fi credentials for testing; never commit
-wifi-cred.txt
+# Local Wi-Fi credentials for testing, and copies of them; never commit
+wifi-cred*
+
+# Local agent state (.claude/worktrees/, .claude/settings.local.json, ...).
+# Only the skills are shared. The first line also undoes an ignore rule for
+# the whole folder in .git/info/exclude, if there is one.
+!.claude/
+.claude/*
+!.claude/skills/
 
 __pycache__/
 

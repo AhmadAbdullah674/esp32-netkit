@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Reset the board, print its output, and exit 0/1 on the app_tests result.
 
 Usage: wait_tests.py PORT [TIMEOUT_SECONDS]

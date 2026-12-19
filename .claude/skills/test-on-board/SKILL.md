@@ -1,0 +1,41 @@
+---
+name: test-on-board
+description: Build, flash and run the on-device tests on an attached ESP32, read the result, and find the cause of a failure, crash or hang. Use after changing a component, when asked to test or verify something on hardware, or when a test run fails.
+---
+
+# Test on the board
+
+1. **Look for a board:** `ls /dev/tty.usbserial-* /dev/tty.SLAB_USBtoUART* /dev/tty.usbmodem* /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`. With several ports, put `ESPPORT=/dev/...` in front of each command. If there is none, run `./run.sh app_tests build` and `./run.sh app_tests/integration build`, and report that the tests were built and not run.
+
+2. **Choose the project:**
+
+   | Change | Run |
+   |---|---|
+   | any component | `./run.sh app_tests test` |
+   | a network component, or `net_wifi` | also `./run.sh integration` |
+   | TLS certificate checks, DNS, large reply headers | also `./run.sh internet` |
+   | `frame_src`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | also `./run.sh camera_streamer flash`, then `./run.sh camera_streamer video-check` (needs ffmpeg) |
+
+   Each flashes the board and replaces the app on it. Stored settings stay. The first build takes several minutes; give the command a long time limit or run it in the background. `test` waits up to 300 s for the result after flashing; a number after it changes that (`./run.sh app_tests test 600`).
+
+3. **Wi-Fi credentials.** Without them the Wi-Fi tests in `app_tests` are ignored, and the integration tests cannot work. If `wifi-cred.txt` exists in the repo root, `./run.sh 04_wifi wifi-set` stores its content on the board. Do not open or print that file. If it does not exist, ask the user to create it.
+
+4. **Read the result.** Success is exit code 0, with `N Tests 0 Failures M Ignored` and `APP_TESTS DONE: PASS` in the output. Report the three numbers, and say which tests were ignored and why. Check the line `heap integrity:` too.
+
+5. **If it fails:**
+
+   | Sign | Meaning and next step |
+   |---|---|
+   | `...:LINE:<test name>:FAIL: <reason>` | an assertion; start at that line. The text often comes from `net_last_error()` |
+   | `Guru Meditation Error` and `Backtrace:` | a crash: `./run.sh app_tests decode 0x400d... 0x400d...` gives file and line |
+   | `no test result within ... s` | a hang, or a board that restarts again and again; the last test named in the output is the place to look |
+   | stack overflow, or a crash in unrelated code | look at `stack_free` in the `[diag]` lines, and at `./analyze.sh app_tests stack` |
+   | `is in use by ...` | another program holds the serial port; ask the user to close it, do not stop it yourself |
+   | `Failed to connect to ESP32` | hold the BOOT button while flashing starts |
+   | `No route to host` in the server checks | macOS has not given the terminal the Local Network permission |
+   | a new file's tests do not appear | the file is missing from `SRCS` in `main/CMakeLists.txt` |
+   | a changed default has no effect | `./run.sh app_tests clean`, then build again |
+
+   `docs/testing.md` lists results that are known to be unreliable. Repeat a run to see whether a failure is stable, and report both runs. Do not weaken a test to make it pass.
+
+6. **Keep the record.** If a part ran on the board for the first time, update "Status on the board" in `docs/testing.md`, and put new figures into `docs/measurements.md`. Leave addresses, network names and MAC addresses out.

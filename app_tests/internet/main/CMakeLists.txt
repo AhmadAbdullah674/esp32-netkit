@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # WHOLE_ARCHIVE keeps every TEST_CASE in the binary.
 # The root certificate is not built in: ./run.sh internet stores
 # ../root_ca.pem on the board, where net_tls reads it.

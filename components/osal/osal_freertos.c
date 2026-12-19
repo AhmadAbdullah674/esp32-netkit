@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* osal implementation for FreeRTOS on ESP-IDF. */
 
 #include "osal.h"

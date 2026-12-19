@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * fmp4 - wraps H.264 video in fragmented MP4, the form of .mp4 that can be
  * sent while it is being made.

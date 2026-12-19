@@ -1,7 +1,9 @@
-# ESP32 DevKit V1 + ESP-IDF v6.0 — Setup & Command Reference
+# ESP32 DevKit V1 + ESP-IDF v6.0: setup and command reference
 
 Board: ESP32 DevKit V1 (ESP32-D0WD-V3, rev v3.1, dual core 240 MHz, Wi-Fi + BT, 4 MB flash, 40 MHz crystal)
-Serial port: `/dev/tty.usbserial-0001` (CP210x USB-UART)
+Serial port: `/dev/tty.usbserial-0001` in the commands below (CP210x USB-UART on macOS). Yours may have another name; on Linux it is usually `/dev/ttyUSB0`.
+
+Why things are built this way, and measured figures, are in [docs/](docs/).
 
 ## Repo layout
 
@@ -21,11 +23,13 @@ esp32-netkit/
 ├── .tools/            # made by setup.sh: the chosen Python, and kit_env (Python packages for the
 │                      #   protobuf generator and the HTTP/2 and gRPC test servers) (git-ignored)
 ├── tools/             # kit.cmake, debug config, script helpers, test servers
+├── docs/              # architecture, networking, measurements, testing, video
+├── AGENTS.md          # instructions for AI coding agents (CLAUDE.md includes it)
+├── .claude/skills/    # step-by-step tasks for those agents
 ├── LATER.md           # deferred features
 ├── app_tests/         # on-device tests for the components
 │   ├── integration/   # tests that need this computer as the other end
 │   └── internet/      # tests against public web sites (HTTPS to google.com)
-├── .python-version    # pyenv pin -> 3.12.16
 └── ESP32_GUIDE.md     # this file
 ```
 
@@ -48,14 +52,13 @@ Two more things it does, with nothing to do by hand:
 - It makes a second, small Python environment, `.tools/kit_env`, with the packages that nanopb's generator and the HTTP/2 and gRPC test servers need (`grpcio`, `grpcio-tools`, `protobuf`, `h2`). They cannot go into ESP-IDF's own environment, which holds protobuf at an old version. If this step fails, the script says so and carries on: only apps with `.proto` files need it to build (`10_grpc`, `11_protobuf` and the two test projects), and the HTTP/2 and gRPC test servers to run.
 
 ### Python via pyenv
-ESP-IDF v6.0 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv.
+ESP-IDF v6.0 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv. `setup.sh` finds an installed version by itself and remembers it for the kit; the commands below are for installing one by hand.
 
 ```bash
 brew install pyenv
-# Homebrew clang 13 on PATH cannot link against the current macOS SDK
+# A Homebrew clang on PATH may not link against the macOS SDK
 # ("ld: library 'System' not found"), so build Python with Apple's clang:
 env -u LDFLAGS -u CPPFLAGS CC=/usr/bin/clang SDKROOT=$(xcrun --show-sdk-path) pyenv install 3.12
-cd ~/esp32-netkit && pyenv local 3.12.16
 ```
 
 Add pyenv to your shell if not already there (`~/.zshrc` or `~/.bash_profile`):
@@ -123,6 +126,7 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Run nanopb's generator on any `.proto` file | `./run.sh 11_protobuf proto path/to/file.proto` |
 | Show what encoded protobuf bytes contain | `./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801...` |
 | Run the integration tests (board against this computer) | `./run.sh integration` |
+| Run the tests against public web sites | `./run.sh internet` |
 | Edit configuration | `./run.sh 02_tasks menuconfig` |
 | Delete build output | `./run.sh 02_tasks clean` |
 | Erase only stored files and settings (asks first) | `./run.sh 03_storage erase-data` |
@@ -182,7 +186,7 @@ export ESPBAUD=460800                    # flash baud (optional)
 | Flash app only (faster) | `idf.py -p /dev/tty.usbserial-0001 app-flash` |
 | Serial monitor | `idf.py -p /dev/tty.usbserial-0001 monitor` |
 | Build + flash + monitor in one go | `idf.py -p /dev/tty.usbserial-0001 flash monitor` |
-| Erase the whole flash (incl. NVS / Wi-Fi creds) | `idf.py -p /dev/tty.usbserial-0001 erase-flash` |
+| Erase the whole flash (including stored files and Wi-Fi credentials) | `idf.py -p /dev/tty.usbserial-0001 erase-flash` |
 | Clean build dir | `idf.py fullclean` |
 | Size summary | `idf.py size` / `idf.py size-components` / `idf.py size-files` |
 
@@ -201,6 +205,23 @@ The monitor decodes crash backtraces (`Backtrace: 0x400d...`) into file:line aut
 ---
 
 ## 4. Creating a new project
+
+### An app on the kit
+
+Copy the example closest to what you need, for instance:
+
+```bash
+mkdir examples/12_my_app
+cp -R examples/04_wifi/CMakeLists.txt examples/04_wifi/sdkconfig.defaults examples/04_wifi/main examples/12_my_app/
+# change the name in project(...) in examples/12_my_app/CMakeLists.txt
+./run.sh 12_my_app
+```
+
+`main/CMakeLists.txt` lists the components the app uses. The app gets the board's settings and partition table through `tools/kit.cmake`, and Wi-Fi credentials from the board's storage.
+
+### A plain ESP-IDF project
+
+Without the kit's components, for trying one of ESP-IDF's own examples:
 
 ```bash
 cd ~/esp32-netkit
@@ -364,14 +385,12 @@ Restarting in 10 seconds...
 `app_tests/` runs the Unity tests for every shared component on the board itself.
 
 ```bash
-cd app_tests
-idf.py set-target esp32        # first time only
-idf.py -p /dev/tty.usbserial-0001 flash monitor
+./run.sh app_tests test        # build, flash, wait for the result; exit code 0 = pass
 ```
 
-Look for the summary at the end:
+The summary is at the end (N is the number of tests; Wi-Fi tests are ignored when the board has no credentials):
 ```
-11 Tests 0 Failures 0 Ignored
+N Tests 0 Failures 0 Ignored
 OK
 APP_TESTS DONE: PASS
 ```
@@ -385,11 +404,13 @@ Tests that need a second machine live in `app_tests/integration/`. One command s
 ./run.sh integration
 ```
 
+How the tests are organised, the certificates and what has run on hardware: [docs/testing.md](docs/testing.md).
+
 They cover DNS, TCP and UDP echo with the computer, a refused port, a connect timeout, a server that closes, and upload speed. The board needs Wi-Fi credentials (`./run.sh 04_wifi wifi-set`) and must be on the same network as the computer. The first time, macOS may ask whether Python may accept incoming connections.
 
 They also cover HTTP, HTTPS, WebSocket (`ws://`, `wss://`) and TLS certificate checks against `tools/test_server.py`, and, with the roles swapped, the board's own HTTP/HTTPS/WebSocket server, which `tools/board_client.py` checks from the computer. For that last part the computer must be allowed to open connections to devices on the network: on macOS, System Settings > Privacy & Security > Local Network, allow the terminal program. A refusal shows as `No route to host`.
 
-HTTP/2 and gRPC have 23 tests there as well (`test_net_http2_live.c`, `test_net_grpc_live.c`), against `tools/h2_server.py` and `tools/grpc_server.py`. `./run.sh integration` starts those two as programs of their own, because they need the Python environment `.tools/kit_env`. These tests are written and compile; they have not been run on the board yet (see `LATER.md`).
+HTTP/2 and gRPC have 23 tests there as well (`test_net_http2_live.c`, `test_net_grpc_live.c`), against `tools/h2_server.py` and `tools/grpc_server.py`. `./run.sh integration` starts those two as programs of their own, because they need the Python environment `.tools/kit_env`.
 
 The test servers can also be run by hand, for trying things from the board or with `curl`:
 
@@ -467,7 +488,7 @@ The first name is the file on the computer (looked for where the command is type
 
 ### Video: `camera_streamer` without a camera
 
-`camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `camera_streamer/README.md`). Without a camera, the frames come from the board's own test pattern or from this computer:
+`camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `camera_streamer/README.md`). The camera driver is not written yet, so the frames come from the board's own test pattern or from this computer:
 
 ```bash
 ./run.sh camera_streamer flash                 # needs Wi-Fi credentials on the board (wifi-set)
@@ -509,8 +530,10 @@ setup>                          (empty line) continue booting
 | `06_https_get` | HTTP and HTTPS requests with `net_http` | `./run.sh 06_https_get test-server` |
 | `07_websocket` | a WebSocket that stays open, text and binary, with `net_ws` | `./run.sh 07_websocket test-server` |
 | `08_http_server` | the board as HTTP, HTTPS and WebSocket server with `net_http_server` | a browser or `curl` |
+| `09_http2` | HTTP/2 requests with `net_http2` (section 12) | `./run.sh 09_http2 h2-server` |
+| `10_grpc` | gRPC calls with `net_grpc` (section 12) | `./run.sh 10_grpc grpc-server` |
 
-Each has a README with the commands and the output to expect. 05 to 07 need this computer's address on the board (`set-host`); 06 and 07 also need the test root certificate (`put-file certs/root_ca.pem certs/root_ca.pem`).
+Each has a README with the commands and the output to expect. 05 to 07, 09 and 10 need this computer's address on the board (`set-host`); 06 and 07 also need the test root certificate (`put-file certs/root_ca.pem certs/root_ca.pem`).
 
 ---
 
@@ -580,7 +603,7 @@ demo.Reading.history    max_count:8
 | Generate from any `.proto` file, result next to it | `./run.sh <app> proto path/to/file.proto` |
 | Show the content of encoded bytes (hex from the board) | `./run.sh <app> proto-decode FILE.proto package.Message HEX` |
 
-nanopb is 7.9 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the error texts and the 64-bit field types can be left out (6.7 KB with both). `app_tests` has four tests for protobuf (`test_nanopb.c`); they need no computer.
+nanopb is 8 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the error texts and the 64-bit field types can be left out (6.7 KB with both). `app_tests` has four tests for protobuf (`test_nanopb.c`); they need no computer.
 
 ### HTTP/2
 
@@ -617,5 +640,5 @@ Flash, measured in the builds of the examples (December 2026):
 | `10_grpc`, whole app | 988 KB |
 | `11_protobuf`, whole app (no Wi-Fi) | 186 KB |
 
-RAM: an open HTTP/2 connection takes about 23 KB of heap, 16 KB of it a send buffer inside nghttp2, plus about 23 KB if it uses TLS. This is worked out from structure sizes, not measured: these two examples and their tests have not been run on a board yet.
+RAM: an open HTTP/2 connection takes about 23 KB of heap, 16 KB of it a send buffer inside nghttp2, plus about 23 KB if it uses TLS. This is worked out from structure sizes, not measured. Whether these examples and their tests have run on a board is recorded in [docs/testing.md](docs/testing.md#status-on-the-board).
 

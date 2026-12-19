@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* frame_src_synth: a test pattern made on this device, at a steady rate.
  * Eight colour bars that never change, and a white square that moves, so
  * that most of the picture stays the same from one frame to the next. */

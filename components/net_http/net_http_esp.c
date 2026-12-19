@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_http on Espressif's esp_http_client: the calls of net_http.h, mapped
  * onto ESP-IDF's client. Built when CONFIG_NET_HTTP_IMPL_ESPRESSIF is set

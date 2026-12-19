@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * Tests for the video path: h264_ipcm, fmp4, video_pipeline, stream_http.
  * No camera and no network needed: the frames are made here, and the

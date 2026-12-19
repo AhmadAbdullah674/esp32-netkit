@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_grpc - small gRPC client: one request message, one reply message
  * ("unary" calls), over net_http2, with nanopb for the messages.

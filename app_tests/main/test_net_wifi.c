@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* On-device tests for components/net_wifi.
  *
  * The connection tests need real credentials stored on the board:
@@ -108,7 +111,7 @@ TEST_CASE("wifi: a wrong password is reported and does not connect", "[net_wifi]
 TEST_CASE("wifi: an unknown network is reported", "[net_wifi]")
 {
     TEST_ASSERT_TRUE(storage_mount());
-    TEST_ASSERT_TRUE(net_wifi_start_with("esp32kit-no-such-network", "password123"));
+    TEST_ASSERT_TRUE(net_wifi_start_with("esp32-netkit-no-such-network", "password123"));
     TEST_ASSERT_FALSE(net_wifi_wait_connected(8000));
     printf("reported: %s\n", net_wifi_last_error());
     TEST_ASSERT_EQUAL_STRING("network not found", net_wifi_last_error());

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* On-device tests for components/net_socket.
  *
  * Self-contained: the other end is a small echo server running on the board

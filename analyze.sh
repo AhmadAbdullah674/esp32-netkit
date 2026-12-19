@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+#
 # Build-time analysis: what is in the binary, how big, and what the compiler produced.
 # Nothing here touches the board.
 #

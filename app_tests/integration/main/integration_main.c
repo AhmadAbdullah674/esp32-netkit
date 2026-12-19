@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * Integration tests - the board joins Wi-Fi and talks to test servers on
  * the computer (tools/echo_server.py, tools/test_server.py) and to the

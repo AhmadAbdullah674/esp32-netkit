@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # Shared project setup. Include it before ESP-IDF's project.cmake:
 #
 #   include(../../tools/kit.cmake)

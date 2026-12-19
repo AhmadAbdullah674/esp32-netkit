@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+// SPDX-License-Identifier: Apache-2.0
+
 // The service this example calls: the "Greeter" of the gRPC quick-start
 // guides, so the hello-world server of any gRPC language answers it. The
 // kit's own server is tools/grpc_server.py (./run.sh 10_grpc grpc-server).

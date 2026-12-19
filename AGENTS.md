@@ -1,0 +1,117 @@
+# esp32-netkit: instructions for agents
+
+esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0 (FreeRTOS). `camera_streamer/` is the largest app built on it.
+
+The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM).
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `components/<name>/` | shared components, each with one public header in `include/` |
+| `examples/NN_<name>/` | one small app per topic, each with a README that shows the expected output |
+| `camera_streamer/` | video app: frames, uncompressed H.264, fragmented MP4, HTTP |
+| `app_tests/` | on-device Unity tests; `integration/` needs this computer as the other end, `internet/` uses public sites |
+| `boards/<board>/` | flash size, configuration defaults and partition table of a board |
+| `tools/` | `kit.cmake` (included by every app), configuration overlays, test servers, Python helpers |
+| `docs/` | design decisions, protocols, measurements, testing, video |
+| `esp-idf/`, `third_party/`, `.tools/`, `certs/` | made by scripts, git-ignored; do not edit or commit |
+
+## Commands
+
+```bash
+./setup.sh                       # install ESP-IDF, toolchain, third-party code, Python environments
+. ./env.sh                       # put idf.py and the toolchain on PATH in this shell
+./run.sh list                    # apps
+./run.sh <app> build             # build only; needs no board
+./run.sh <app> flash             # build and flash
+./run.sh <app>                   # build, flash, open the serial monitor (Ctrl+] exits)
+./run.sh <app> clean             # delete build output and the generated sdkconfig
+./run.sh app_tests test          # on-device tests, exit code 0 = pass
+./run.sh integration             # board against test servers on this computer
+./run.sh internet                # board against public web sites
+./analyze.sh <app> <command>     # what is in the binary; never touches the board
+```
+
+- `<app>` is a folder name under `examples/`, a path from the repo root (`app_tests`, `camera_streamer`), or any path.
+- `run.sh` and `analyze.sh` activate the environment themselves and have a `help` command. The full reference is [ESP32_GUIDE.md](ESP32_GUIDE.md).
+- The serial port is found automatically; set `ESPPORT=/dev/...` if there are several. Only one program can hold it.
+- `./run.sh <app>` and `./run.sh <app> monitor` do not end by themselves. In a script or an agent session, use `build`, `flash`, `test`, `integration` or `internet`.
+- `erase` and `erase-data` delete what is stored on the board, including Wi-Fi credentials. Run them only when asked to.
+
+## Layering rules
+
+1. **Portable core:** `h264_ipcm`, `fmp4` and `video` are pure C without operating system or ESP-IDF calls. Keep them that way.
+2. **Port layer:** `osal.h`, `net_socket.h`, `storage.h`, `net_wifi.h` and `frame_src.h` hide the platform. ESP-IDF, FreeRTOS and lwIP headers belong in the `.c` files behind them, not in public headers. `net_tls` uses mbedTLS directly.
+3. **Protocols:** `net_http`, `net_ws`, `net_http_server`, `net_http2` and `net_grpc` run on `net_conn` (one connection type for plain TCP and TLS).
+4. **Apps** call the kit's headers, not `xTaskCreate` or `esp_*` functions. `examples/01_hello`, which is Espressif's own example, is the exception.
+
+Small size in flash and RAM comes before completeness. Put a feature that is left out in [LATER.md](LATER.md).
+
+The `*_esp.c` files put Espressif's implementations behind the same calls. They are a reference for comparison, not a product: do not spend time on failures that appear only there. If the comparison shows something our own code handles badly, fix our own code.
+
+## Coding rules
+
+- C only, 4-space indentation, opening brace of a function on its own line. Follow the file you are in.
+- New source files, scripts and build files start with the two SPDX lines the others have (Apache-2.0). Code from another project keeps its own notice.
+- A public header starts with a comment that says what the component does and shows typical use. Every function has a short comment in plain words, including what it returns on failure.
+- Calls that can fail return `bool`, `NULL` or a negative number. The reason is a plain sentence from `net_last_error()` (network components) or the component's own `..._last_error()`.
+- Every network call takes a timeout in milliseconds. Nothing may block for ever.
+- Prefix public names with the component's prefix, as in `storage_write()` or `http2_client_open()`.
+- Each small network write becomes its own packet, because `TCP_NODELAY` is set on every connection. Write in pieces of sensible size.
+- Text in comments and documentation is plain English in full sentences. State figures with the conditions they were measured under, and mark estimates as estimates.
+
+## Script rules
+
+- Shell scripts must run on bash 3.2 and BSD tools, which is what macOS ships: no associative arrays, no `mapfile`, no `${x,,}`, no `sed -i` without a suffix, no `strtonum` in awk. Use Python for real parsing.
+- Scripts in `tools/` run in ESP-IDF's Python environment. `h2_server.py`, `grpc_server.py`, `proto_decode.py` and nanopb's generator run in `.tools/kit_env`, because ESP-IDF holds `protobuf` at an old version.
+- Third-party code is pinned in `THIRD_PARTY` in `setup.sh` and fetched into `third_party/`. Builds download nothing, and the ESP-IDF component manager is not used for it.
+
+## Build configuration
+
+- Every app's `CMakeLists.txt` includes `tools/kit.cmake` before ESP-IDF's `project.cmake` and sets `MINIMAL_BUILD`, so only required components are built.
+- Defaults are stacked, later files win: `tools/sdkconfig.kit`, `boards/<board>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then the debug or Espressif overlay.
+- `sdkconfig` is generated and git-ignored. After changing any defaults file, run `./run.sh <app> clean`.
+- `.proto` files are turned into C by the build through `kit_proto()`. Never commit `*.pb.c` or `*.pb.h`.
+
+## Adding things
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the short version for people.
+
+- **An app or example:** use the skill [new-app](.claude/skills/new-app/SKILL.md). An example has under about 100 lines of user code where possible and a README with output captured from a board.
+- **A component:** use the skill [add-component](.claude/skills/add-component/SKILL.md). It comes with tests in `app_tests` and, if it is something users call, an example.
+- **A board:** add `boards/<name>/sdkconfig.defaults` and `partitions.csv`; `-D BOARD=<name>` selects it. Keep settings that belong to a board out of the apps.
+
+## Testing
+
+- Tests run on the ESP32 only. There is no host build, and a passing build is not a passing test. If no board is attached, build the affected apps and say plainly that nothing was run on hardware.
+- Put a test in `app_tests/main/test_<component>.c`. Network code is tested there against a server on the board itself, through 127.0.0.1. Put a test in `app_tests/integration/` only if it cannot work that way.
+- A change to a component is done when `./run.sh app_tests test` passes; a change to a network component also needs `./run.sh integration`.
+- The steps and what to do when a run fails are in the skill [test-on-board](.claude/skills/test-on-board/SKILL.md). Details are in [docs/testing.md](docs/testing.md), including which parts have run on hardware.
+- For questions of size, use the skill [analyze-size](.claude/skills/analyze-size/SKILL.md).
+
+## Never commit
+
+- `wifi-cred*` (Wi-Fi name and password). Do not open or print these files either; `./run.sh <app> wifi-set` passes them to the board.
+- `certs/` and any other private key. `app_tests/internet/root_ca.pem` is a public root certificate and is meant to be in git.
+- `sdkconfig`, `build*/`, `esp-idf/`, `third_party/`, `.tools/`, generated protobuf files.
+- Personal data in documentation or captured output: MAC addresses, network names, home folder paths. Write `192.168.x.x` for addresses.
+
+## Hardware limits to remember
+
+- No PSRAM. With Wi-Fi connected about 217 KB of heap are free and the largest block is 110 KB. One TLS connection takes about 25 KB.
+- The app partition is 2 MB. There is one app per board and no over-the-air update.
+- TLS needs the clock (`net_time_sync()`) and a root certificate in storage. There is no switch to skip certificate checks; do not add one.
+- GPIO 6 to 11 belong to the flash chip, 34 to 39 are inputs only, and ADC2 does not work while Wi-Fi is on.
+
+## Where to read more
+
+| Question | File |
+|---|---|
+| Why is it built this way? Flash layout, components | [docs/architecture.md](docs/architecture.md) |
+| Wi-Fi, TLS, HTTP, HTTP/2, gRPC, protobuf: behaviour and limits | [docs/networking.md](docs/networking.md) |
+| Speed, flash and RAM figures | [docs/measurements.md](docs/measurements.md) |
+| Test projects, test servers, certificates, status on hardware | [docs/testing.md](docs/testing.md) |
+| H.264, MP4, the video pipeline, camera wiring | [docs/video.md](docs/video.md) |
+| All commands, ESP-IDF basics, debugging | [ESP32_GUIDE.md](ESP32_GUIDE.md) |
+| Deferred work | [LATER.md](LATER.md) |

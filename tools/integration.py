@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Run the integration tests: board on Wi-Fi against servers on this computer.
 
 Usage: integration.py PORT [--port 7777] [--timeout 420]

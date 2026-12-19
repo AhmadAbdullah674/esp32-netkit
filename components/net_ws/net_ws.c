@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_ws implementation: WebSocket framing (RFC 6455) and the client handshake.
  *
  * With CONFIG_NET_WS_IMPL_ESPRESSIF the client is in net_ws_esp.c instead,

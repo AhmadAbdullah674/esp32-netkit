@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # kit_proto(): protobuf messages for an app, turned into C code at build time.
 #
 # In the CMakeLists.txt of a component (usually main/), after

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # The client behind ws_connect() is chosen in menuconfig ("Kit: WebSocket
 # client"). The kit's framing is always built: the HTTP server uses it.
 set(srcs "net_ws.c")

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+// SPDX-License-Identifier: Apache-2.0
+
 // The message this example stores and reads back. The build turns it into
 // the C structure demo_Reading (in sensor.pb.h).
 syntax = "proto3";

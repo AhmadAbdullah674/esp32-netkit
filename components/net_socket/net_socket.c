@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_socket implementation on lwIP's BSD socket interface (ESP-IDF). */
 
 #include "net_socket.h"

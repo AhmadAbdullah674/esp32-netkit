@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_http, net_ws, net_http_server and net_tls, without a network: the
  * clients talk to the server on this same board through 127.0.0.1.

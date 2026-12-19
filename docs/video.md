@@ -1,0 +1,103 @@
+# Video: uncompressed H.264, MP4 and the camera
+
+How `camera_streamer/` makes a video stream on a chip without an encoder, and what is needed to connect a camera. To use the app, read [camera_streamer/README.md](../camera_streamer/README.md).
+
+**Status:** the pipeline runs on the board with frames from a test pattern or from a computer. The camera driver is not written; `frame_src_camera()` returns NULL. The sections on the camera below are a plan and have not been tried on hardware.
+
+## Parts
+
+```
+frame source  ->  pipeline (H.264, MP4)  ->  sink
+```
+
+- `components/frame_src` has one interface, `frame_src.h`: `open`, `begin`, `read` (16 lines of YUYV at a time), `end`, `close`. There is a test pattern made on the board, a source that fetches frames over HTTP, and the place for the OV2640 driver in `camera/`.
+- `components/h264_ipcm` and `components/fmp4` are portable C without operating system calls.
+- `components/video` has the pipeline (`video_pipeline.h`) and the sink interface (`video_sink.h`): `init`, `begin(key, total_len)`, `write`, `end`. A sink knows the size of every picture before its first byte.
+- `components/stream_http` is a sink that serves `/stream.mp4` to up to 2 players. Pictures go from the pipeline's task straight to each connection, and nothing is queued.
+
+To send the stream somewhere else, write another sink. The pipeline does not change.
+
+## H.264 without compression
+
+The ESP32 cannot encode H.264 in the usual sense; Espressif's `esp_h264` supports only newer chips (ESP32-S3, P4, S31). H.264 also lets a macroblock (16 x 16 pixels) be sent as plain samples, called I_PCM, and every decoder must accept that. The board writes a valid Baseline stream made of such macroblocks.
+
+- **Parameter sets:** SPS with `profile_idc` 66, level 3.0, picture order count type 2, `frame_mbs_only` 1, and the size in macroblocks; PPS with CAVLC. They are sent once, in the MP4 init segment.
+- **Colour:** frames arrive as YUV 4:2:2 and are sent as 4:2:0, which Baseline needs. The chroma is the mean of two lines.
+- **Key pictures** are IDR pictures with one I slice for each macroblock row. A macroblock is `mb_type` I_PCM (25 in an I slice), alignment bits, then 256 Y, 64 Cb and 64 Cr bytes.
+- **Pictures of changes** are P pictures in which each macroblock is I_PCM (30 in a P slice) or skipped. One slice for each row makes a skipped macroblock an exact copy: the row above is another slice, so the motion vector is always zero.
+- **One slice for each row** also means that only 16 lines are held in memory, and damage to one row stays in that row.
+- **Deblocking** is switched off in every slice header.
+- **Fixed sizes:** `idr_pic_id` alternates between 1 and 2, which take the same number of bits, so every key picture has the same size: 30,951 bytes at 160 x 120 and 115,942 at 320 x 240 (`h264_key_picture_size()`).
+- **Emulation prevention:** a sample of 0 is written as 1, so sample data never contains the byte sequence that would need an escape byte. Only the few header bytes go through that check.
+
+### Finding what changed
+
+The pipeline compares the sums of the four luma quarters and two chroma planes of a macroblock, plus a checksum. It keeps 16 bytes for each macroblock and no copy of the frame. `video.threshold` 0 means that any difference counts; a camera will probably need 2 or 3 because of its noise.
+
+Changed macroblocks are collected in a 12 KB buffer, which holds 30 of them. What does not fit waits, and the next picture is a key picture. A key picture is also sent every 50 pictures and when a viewer joins.
+
+### Bit rate
+
+At 5 pictures a second a 320 x 240 stream of key pictures only needs about 4.6 Mbit/s, more than the 3.0 to 3.5 Mbit/s of TCP upload measured with default settings. Use 160 x 120, a lower rate, or scenes in which little changes, or tune the buffers ([networking.md](networking.md#getting-more-memory-or-speed)). Measured rates are in [measurements.md](measurements.md#video).
+
+Some hardware decoders may not accept I_PCM. Test the player you need early.
+
+## MP4 with sizes known in advance
+
+The stream is fragmented MP4: an init segment (`ftyp`, `moov` with the parameter sets in `avcC`), then one fragment for each picture (`moof` with `mfhd`, `traf`, `tfhd`, `tfdt`, `trun`, then `mdat`). There is one video track and no audio.
+
+MP4 writes sizes before the data (`trun`, `mdat`), and so do many protocols a sink may use. The board has no room to hold a whole picture and measure it, so the size must be known first:
+
+- a key picture has a fixed size that can be calculated;
+- a picture of changes is small and is collected in the 12 KB buffer before it is sent.
+
+Everything else streams through in strips of 16 lines. Check changes to these components with ffmpeg or `ffprobe`.
+
+## The computer as the camera
+
+`tools/frame_server.py` runs ffmpeg (test pictures, a video file, or the computer's camera) and serves raw YUYV frames on port 8090. The board asks for one frame at a time with `GET /frame?after=N`. The request waits for up to a second and always gives the newest frame, so a slow board gets fewer frames and never old ones.
+
+`./run.sh camera_streamer frame-server`, `set-source` and `video-check` use it.
+
+## Connecting an OV2640
+
+What the driver must provide is in [components/frame_src/camera/README.md](../components/frame_src/camera/README.md).
+
+### Wiring (DevKit V1)
+
+This is for an OV2640 on an 18-pin, 2.54 mm header board with its own voltage regulators, supplied with 3.3 V. Make sure the board has no AL422B FIFO chip, which needs a different way of reading.
+
+| Camera | GPIO | Notes |
+|---|---|---|
+| D0 / Y2 (board label D2) | 36 | input-only pin, which is fine here |
+| D1 / Y3 (D3) | 39 | |
+| D2 / Y4 (D4) | 34 | |
+| D3 / Y5 (D5) | 35 | |
+| D4 / Y6 (D6) | 32 | |
+| D5 / Y7 (D7) | 33 | |
+| D6 / Y8 (D8) | 25 | |
+| D7 / Y9 (D9) | 26 | |
+| VSYNC | 27 | |
+| HREF | 14 | |
+| PCLK | 13 | |
+| XCLK | 4 | leave unconnected if the board has its own oscillator |
+| SIOD / SDA | 21 | |
+| SIOC / SCL | 22 | |
+| PWDN | GND | or a spare GPIO |
+| RESET | 3V3 | or a spare GPIO |
+
+GPIO 5, 16, 17, 18, 19 and 23 stay free. The camera driver uses I2S0.
+
+- Put 100 to 470 µF across 3V3 and GND. Wi-Fi transmission and the camera together can pull the supply down far enough to reset the board.
+- Keep the camera wires shorter than about 10 cm.
+- Lower XCLK to 10 MHz if the picture is garbled.
+- Add 4.7 kΩ pull-ups on SDA and SCL if the sensor is not found.
+- GPIO 13 and 14 are JTAG pins, so JTAG cannot be used while the camera is attached. Use GDB over the serial line.
+
+### Capture
+
+- The plan is to reuse the OV2640 set-up of Espressif's `esp32-camera` (`sensors/ov2640.c`), fetched by `setup.sh` like the other third-party code.
+- A whole 160 x 120 frame in YUYV is 38 KB and fits, so the stock driver with one frame buffer in internal RAM (`fb_location = CAMERA_FB_IN_DRAM`, `fb_count = 1`) is a good first step.
+- A whole 320 x 240 frame is 154 KB and does not fit; the largest free block is about 110 KB. The I2S DMA path must hand over strips of 16 lines as they arrive.
+- Slow the sensor's clock so that lines arrive no faster than they can be sent. A strip that is not taken in time should be dropped, not waited for.
+- Core 0 runs Wi-Fi, lwIP and TLS. Capture and the pipeline belong on core 1.

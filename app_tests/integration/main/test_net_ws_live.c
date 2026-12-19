@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_ws against the WebSocket test server on the computer
  * (tools/test_server.py, address /ws). Wi-Fi is already connected. */
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Video frames for the board, made on this computer with ffmpeg.
 
 This stands in for a camera: ffmpeg makes raw frames

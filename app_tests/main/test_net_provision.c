@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * net_provision: the file transfer behind the setup prompt's "put" command,
  * without the serial port. The prompt itself is driven from the computer by

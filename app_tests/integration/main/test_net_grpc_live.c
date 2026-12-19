@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_grpc against the gRPC test server on the computer
  * (tools/grpc_server.py, built on Google's gRPC library). The service is
  * described in kit_test.proto; the build turns that into kit_test.pb.h.
@@ -192,7 +195,7 @@ TEST_CASE("live: grpc metadata reaches the server", "[live]")
     strcpy(request.name, "user-agent");
     TEST_ASSERT_TRUE(grpc_call(ch, "/kittest.Tester/Meta", kittest_MetaRequest_fields, &request,
                                kittest_MetaReply_fields, &reply, &status));
-    TEST_ASSERT_EQUAL_STRING_LEN("grpc-c-esp32kit/", reply.value, 16);
+    TEST_ASSERT_EQUAL_STRING_LEN("grpc-c-esp32-netkit/", reply.value, 20);
 
     TEST_ASSERT_TRUE(grpc_set_metadata(ch, NULL, 0));
     strcpy(request.name, "x-kit");

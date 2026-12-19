@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* On-device tests for protobuf messages: nanopb, and the build step that
  * turns a .proto file into C (kit_proto() in CMakeLists.txt). The message
  * is kittest.Sample from ../integration/main/kit_test.proto, which has one

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+#
 # One-command setup for esp32-netkit.
 #
 #   ./setup.sh              install ESP-IDF and the esp32 toolchain, fetch the
@@ -222,12 +225,14 @@ cat <<EOF
 
 Setup complete.
 
-In every new terminal:
-    . ./env.sh
+Plug in the board, then build, flash and watch the first example:
+    ./run.sh 01_hello              (Ctrl+] exits the monitor)
 
-Then, from a project folder such as hello_world/:
-    idf.py -p <serial port> flash monitor      (Ctrl+] exits the monitor)
+All apps:       ./run.sh list
+All commands:   ./run.sh help
+More:           README.md and ESP32_GUIDE.md
 
-Serial ports:  ls /dev/tty.usbserial-* /dev/ttyUSB* 2>/dev/null
-More commands: ESP32_GUIDE.md
+run.sh finds the serial port by itself; with several boards connected, set
+ESPPORT=/dev/... in front of it. To use idf.py directly in a terminal, run
+". ./env.sh" there first.
 EOF

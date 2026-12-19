@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http, the part every implementation shares: URLs, message heads, and
  * the calls that are built from the client calls. */
 

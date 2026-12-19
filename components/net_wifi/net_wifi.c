@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_wifi implementation on the ESP-IDF Wi-Fi driver (station mode). */
 
 #include "net_wifi.h"

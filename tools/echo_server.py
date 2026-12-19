@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """Test servers for the board to talk to, on this computer.
 
 Usage: echo_server.py [--port 7777]

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /*
  * The board as the server: http:// and ws:// on port 8080, https:// and
  * wss:// on port 8443, with the handlers of app_tests/main/test_routes.c.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """HTTP/2 test server for the board.
 
 Usage: h2_server.py [--port 7786] [--certs DIR] [--quiet]

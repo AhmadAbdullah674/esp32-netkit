@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
+
 # The client behind the calls is chosen in menuconfig ("Kit: HTTP client").
 if(CONFIG_NET_HTTP_IMPL_ESPRESSIF)
     set(client "net_http_esp.c")

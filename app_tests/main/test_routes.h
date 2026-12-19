@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* The HTTP and WebSocket handlers the tests serve from the board. Used by
  * app_tests (over 127.0.0.1) and by the integration tests (from the computer). */
 #pragma once

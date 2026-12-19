@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* net_http_server, this repo's own server: one listener task, one task per
  * connection. Built unless CONFIG_NET_HTTP_SERVER_IMPL_ESPRESSIF is set. */
 

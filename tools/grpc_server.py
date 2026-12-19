@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+# SPDX-License-Identifier: Apache-2.0
 """gRPC test server for the board, on Google's own gRPC library.
 
 Usage: grpc_server.py [--port 7788] [--certs DIR] [--quiet]

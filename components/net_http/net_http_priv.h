@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
 /* Shared between the parts of net_http: the common code (net_http_common.c)
  * and whichever client implementation is built (net_http.c or net_http_esp.c). */
 #pragma once
