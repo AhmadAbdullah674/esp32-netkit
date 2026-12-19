@@ -51,6 +51,22 @@ if(NOT EXISTS "${KIT_BOARD_DIR}/sdkconfig.defaults")
     message(FATAL_ERROR "Unknown board '${BOARD}': no ${KIT_BOARD_DIR}/sdkconfig.defaults")
 endif()
 
+# The board decides the chip. Say so explicitly: left to itself, ESP-IDF takes
+# the chip from the app's sdkconfig, which belongs to the default board, before
+# it looks at the board's defaults.
+set(_kit_chip "esp32")
+file(STRINGS "${KIT_BOARD_DIR}/sdkconfig.defaults" _kit_chip_line REGEX "^CONFIG_IDF_TARGET=")
+if(_kit_chip_line MATCHES "^CONFIG_IDF_TARGET=\"([^\"]+)\"")
+    set(_kit_chip "${CMAKE_MATCH_1}")
+endif()
+if(IDF_TARGET AND NOT IDF_TARGET STREQUAL _kit_chip)
+    message(FATAL_ERROR
+        "Board '${BOARD}' has the chip ${_kit_chip}, but this build is for ${IDF_TARGET}. "
+        "Choose the board with BOARD=<name> ./run.sh ..., or delete ${CMAKE_BINARY_DIR} and build again.")
+endif()
+set(IDF_TARGET "${_kit_chip}" CACHE STRING "IDF Build Target")
+set(ENV{IDF_TARGET} "${_kit_chip}")
+
 set(_kit_defaults "${KIT_ROOT}/tools/sdkconfig.kit" "${KIT_BOARD_DIR}/sdkconfig.defaults")
 
 # The partition table path must be absolute, because apps sit at different depths.
