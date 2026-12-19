@@ -1,4 +1,4 @@
-# ESP32 DevKit V1 + ESP-IDF v6.0: setup and command reference
+# ESP32 DevKit V1 + ESP-IDF v6.0.3: setup and command reference
 
 Board: ESP32 DevKit V1 (ESP32-D0WD-V3, rev v3.1, dual core 240 MHz, Wi-Fi + BT, 4 MB flash, 40 MHz crystal)
 Serial port: `/dev/tty.usbserial-0001` in the commands below (CP210x USB-UART on macOS). Yours may have another name; on Linux it is usually `/dev/ttyUSB0`.
@@ -9,7 +9,7 @@ Why things are built this way, and measured figures, are in [docs/](docs/).
 
 ```
 esp32-netkit/
-├── esp-idf/           # ESP-IDF v6.0 clone (git-ignored)
+├── esp-idf/           # ESP-IDF v6.0.3 clone (git-ignored)
 ├── setup.sh           # one-command install
 ├── env.sh             # source in every new terminal
 ├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket,
@@ -41,7 +41,7 @@ Toolchains, OpenOCD, GDB and the IDF Python venv live in `~/.espressif/` (outsid
 ## 1. One-time setup
 
 ```bash
-./setup.sh            # Python check, ESP-IDF v6.0 clone, esp32 toolchain
+./setup.sh            # Python check, ESP-IDF v6.0.3 clone, esp32 toolchain
 ./setup.sh esp32,esp32s3   # more chips; choosing and adding boards: docs/boards.md
 ```
 
@@ -53,7 +53,7 @@ Two more things it does, with nothing to do by hand:
 - It makes a second, small Python environment, `.tools/kit_env`, with the packages that nanopb's generator and the HTTP/2 and gRPC test servers need (`grpcio`, `grpcio-tools`, `protobuf`, `h2`). They cannot go into ESP-IDF's own environment, which holds protobuf at an old version. If this step fails, the script says so and carries on: only apps with `.proto` files need it to build (`10_grpc`, `11_protobuf` and the two test projects), and the HTTP/2 and gRPC test servers to run.
 
 ### Python via pyenv
-ESP-IDF v6.0 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv. `setup.sh` finds an installed version by itself and remembers it for the kit; the commands below are for installing one by hand.
+ESP-IDF v6.0.3 needs Python >= 3.10. macOS ships 3.9, so Python comes from pyenv. `setup.sh` finds an installed version by itself and remembers it for the kit; the commands below are for installing one by hand.
 
 ```bash
 brew install pyenv
@@ -69,10 +69,10 @@ export PATH="$PYENV_ROOT/shims:$PATH"
 eval "$(pyenv init -)"
 ```
 
-### Clone and install ESP-IDF v6.0
+### Clone and install ESP-IDF v6.0.3
 ```bash
 cd ~/esp32-netkit
-git clone -b v6.0 --depth 1 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git esp-idf
+git clone -b v6.0.3 --depth 1 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git esp-idf
 cd esp-idf
 ./install.sh esp32          # installs xtensa toolchain, openocd-esp32, gdb, python venv into ~/.espressif
 ```
@@ -241,7 +241,7 @@ Useful examples for this board:
 - `esp-idf/examples/wifi/getting_started/station` — connect to an AP
 - `esp-idf/examples/wifi/getting_started/softAP` — board as AP
 - `esp-idf/examples/protocols/http_server/simple` — HTTP server
-- MQTT is a registry component in v6.0: `idf.py add-dependency "espressif/mqtt"`
+- MQTT is a registry component since v6.0: `idf.py add-dependency "espressif/mqtt"`
 - `esp-idf/examples/protocols/sockets/` — raw TCP/UDP
 - `esp-idf/examples/get-started/blink` — LED (DevKit V1 onboard LED = **GPIO2**)
 
@@ -332,7 +332,7 @@ Note: GPIO12 is a strapping pin (flash voltage). If the board fails to boot with
 
 ## 7. Low-level tools (esptool / espefuse)
 
-v6.0 uses esptool v5: subcommands use hyphens (`flash-id`, not `flash_id`).
+The v6.0 releases of ESP-IDF use esptool v5: subcommands use hyphens (`flash-id`, not `flash_id`).
 
 ```bash
 python -m esptool -p /dev/tty.usbserial-0001 chip-id
@@ -358,7 +358,7 @@ python -m esptool --chip esp32 -p /dev/tty.usbserial-0001 -b 460800 \
 
 ## 8. Updating / switching ESP-IDF
 
-The kit's version is the line `IDF_VERSION=...` in `setup.sh`. To try another one, change that line, then:
+The kit's version is the line `IDF_VERSION=...` in `setup.sh`, at present v6.0.3. `setup.sh` never changes an `esp-idf/` folder that holds another version: it stops and says which version the folder holds and which one the kit needs. You see that when your copy of the kit was set up while it still used v6.0, and when you change `IDF_VERSION` to try another version. In both cases:
 
 ```bash
 cd ~/esp32-netkit
@@ -367,6 +367,10 @@ mv esp-idf esp-idf-old        # keep it until the new one works
 ./run.sh <app> clean          # for each app, before its next build
 ```
 
+`setup.sh` clones the new version (about 2 GB again) and runs its installer, which fetches the tools that have changed and updates ESP-IDF's Python environment in `~/.espressif/`. From v6.0 to v6.0.3 the compiler stays the same; GDB, OpenOCD and the ROM symbol files are newer.
+
+Run `clean` because `run.sh` does not notice that ESP-IDF has changed. An app's `sdkconfig` and its build folders were written with the old version and would be used again, and the options that ESP-IDF offers differ between versions (from v6.0 to v6.0.3 those of mbedTLS, lwIP and Wi-Fi, among others). `clean` removes them, and the next build makes them again from the defaults. When everything works, delete `esp-idf-old/`.
+
 To remove all installed tools: `rm -rf ~/.espressif` (other ESP-IDF projects use that folder too). `./setup.sh` installs them again.
 
 ---
@@ -374,7 +378,7 @@ To remove all installed tools: `rm -rf ~/.espressif` (other ESP-IDF projects use
 ## 9. Verified 01_hello output (this board)
 
 ```
-I (185) app_init: ESP-IDF:          v6.0
+I (185) app_init: ESP-IDF:          v6.0.3
 Hello world!
 This is esp32 chip with 2 CPU core(s), WiFi/BTBLE, silicon revision v3.1, 4MB external flash
 Minimum free heap size: 304764 bytes

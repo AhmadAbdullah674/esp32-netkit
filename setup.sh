@@ -13,7 +13,7 @@
 
 set -eu
 
-IDF_VERSION="v6.0"
+IDF_VERSION="v6.0.3"
 IDF_REPO="https://github.com/espressif/esp-idf.git"
 # Third-party code, one per line: <folder under third_party/> <git tag> <repo>,
 # and the word "submodules" if its git submodules are needed too.
@@ -28,7 +28,7 @@ nanopb nanopb-0.4.9.3 https://github.com/nanopb/nanopb.git
 # Python packages for nanopb's generator (apps with .proto files) and for the
 # HTTP/2 and gRPC test servers in tools/. They go into .tools/kit_env.
 KIT_ENV_PACKAGES="grpcio==1.86.1 grpcio-tools==1.86.1 protobuf==7.37.0 h2==4.4.1"
-PY_MIN_MINOR=10          # ESP-IDF v6.0 needs Python 3.10+
+PY_MIN_MINOR=10          # ESP-IDF v6.0.3 needs Python 3.10+
 PYENV_PY="3.12"          # version installed through pyenv when none is found
 TARGETS="${1:-esp32}"
 
@@ -133,7 +133,8 @@ if [ -d "$IDF_DIR/.git" ]; then
     if [ "$have" = "$IDF_VERSION" ]; then
         say "ESP-IDF $IDF_VERSION already present in esp-idf/"
     else
-        fail "esp-idf/ holds version '$have', but this repo needs $IDF_VERSION. Remove or rename esp-idf/ and run this script again."
+        fail "esp-idf/ holds version '$have', but this repo needs $IDF_VERSION. Remove or rename esp-idf/ and run this script again.
+Afterwards run './run.sh <app> clean' for each app that was built with the other version (ESP32_GUIDE.md, section 8)."
     fi
     git -C "$IDF_DIR" submodule update --init --recursive --depth 1
 elif [ -e "$IDF_DIR" ]; then

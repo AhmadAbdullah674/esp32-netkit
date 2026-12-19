@@ -10,6 +10,7 @@
 # connection is lost.
 #
 # Use this with net_tls only, not with code that calls mbedTLS itself or
-# with Espressif's esp_http_client: in ESP-IDF v6.0 the option has a security
-# hole that net_tls closes (components/net_tls/net_tls_dynamic.c).
+# with Espressif's esp_http_client: in ESP-IDF v6.0.3 (and in v6.0 and v6.1.1)
+# the option has a security hole that net_tls closes
+# (components/net_tls/net_tls_dynamic.c).
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y

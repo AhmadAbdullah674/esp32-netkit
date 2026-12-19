@@ -305,9 +305,10 @@ bool http_client_begin(http_client_t *c, const http_request_t *req)
 
     head_reset(c);
     c->head_request = m == HTTP_METHOD_HEAD;
-    /* esp_http_client_open() always makes a new connection (ESP-IDF v6.0),
-     * so a request on the connection we already have is sent with the two
-     * calls that esp_http_client_open() makes after connecting. */
+    /* esp_http_client_open() always made a new connection in ESP-IDF v6.0
+     * (v6.0.3 connects only when the client is not connected), so a request
+     * on the connection we already have is sent with the two calls that
+     * esp_http_client_open() makes after connecting. */
     bool ok;
     if (c->used && esp_http_client_get_socket(c->h) >= 0) {
         ok = esp_http_client_prepare(c->h) == ESP_OK &&

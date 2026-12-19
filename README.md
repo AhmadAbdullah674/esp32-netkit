@@ -1,6 +1,6 @@
 # esp32-netkit
 
-A starter kit for network programs on the ESP32, in C, on ESP-IDF v6.0. One command installs the toolchain. After that you have small components for Wi-Fi, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage, and examples that use them.
+A starter kit for network programs on the ESP32, in C, on ESP-IDF v6.0.3. One command installs the toolchain. After that you have small components for Wi-Fi, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage, and examples that use them.
 
 The goal: write the program, not the plumbing. Toolchain setup, Wi-Fi reconnects, certificate checks and flash storage are done, behind short C interfaces. The protocol code is kept small, because the board has 2 MB of flash for the program here and about 217 KB of free memory once Wi-Fi is up.
 
@@ -192,7 +192,7 @@ Apache-2.0, see [LICENSE](LICENSE). The program in `examples/01_hello` is Espres
 
 | | Version | Licence |
 |---|---|---|
-| [ESP-IDF](https://github.com/espressif/esp-idf) | v6.0 | Apache-2.0, with parts under other licences (FreeRTOS: MIT, lwIP: BSD, and more; listed in `esp-idf/docs/en/COPYRIGHT.rst`) |
+| [ESP-IDF](https://github.com/espressif/esp-idf) | v6.0.3 | Apache-2.0, with parts under other licences (FreeRTOS: MIT, lwIP: BSD, and more; listed in `esp-idf/docs/en/COPYRIGHT.rst`) |
 | [esp_littlefs](https://github.com/joltwallet/esp_littlefs) | v1.23.4 | MIT |
 | [littlefs](https://github.com/littlefs-project/littlefs) | the one inside esp_littlefs | BSD-3-Clause |
 | [nghttp2](https://github.com/nghttp2/nghttp2) | v1.71.0 | MIT |

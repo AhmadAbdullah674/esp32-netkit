@@ -12,14 +12,15 @@
  * framing in net_ws.c; every public call here first looks at the kind of
  * ws_t it was given (net_ws_priv.h).
  *
- * What the transport does and does not do, as read in ESP-IDF v6.0
+ * What the transport does and does not do, as read in ESP-IDF v6.0.3
  * (tcp_transport/transport_ws.c), and how this file deals with it:
  *
  * - One call sends one whole frame, and masks the caller's bytes in place.
  *   Data is therefore copied into our buffer and sent from there, and a
  *   message larger than the buffer goes out as several fragments.
- * - A read that times out in the middle of a frame makes the transport
- *   forget where it was. We wait for the socket to be readable with the
+ * - A read that times out in the middle of a frame's header fails (in
+ *   v6.0, one in the middle of the payload also made the transport forget
+ *   where it was). We wait for the socket to be readable with the
  *   caller's timeout, and only then read with the connection's timeout.
  * - Told to handle control frames itself, it throws away the close code.
  *   We ask for the control frames and answer them here.

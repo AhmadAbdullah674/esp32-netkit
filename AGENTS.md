@@ -1,6 +1,6 @@
 # esp32-netkit: instructions for agents
 
-esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0 (FreeRTOS). `apps/camera_streamer/` is the largest app built on it.
+esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0.3 (FreeRTOS). `apps/camera_streamer/` is the largest app built on it.
 
 The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM). The ESP32-S3-DevKitC-1 builds.
 

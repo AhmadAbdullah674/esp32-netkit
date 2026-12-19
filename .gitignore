@@ -1,4 +1,4 @@
-# ESP-IDF framework clone (v6.0) - large, managed separately
+# ESP-IDF framework clone (version: IDF_VERSION in setup.sh) - large, managed separately
 esp-idf/
 esp-idf-old/
 

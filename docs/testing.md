@@ -129,4 +129,4 @@ Last run on the board, 17 December 2026, with all three on: 24 of 27 board tests
 - `esp_http_server` does not answer `Expect: 100-continue`. It waits for the first body byte before it calls a handler, and then sends 408.
 - One connection was dropped with 6 clients at once. The suspected cause, not proven, is that the server's queued session close hits a session slot that is already in use again.
 - esp-tls cannot say why it refused a certificate unless `CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=y` is set.
-- `esp_http_client_open()` in ESP-IDF v6.0 always reconnects. The wrapper therefore reuses a connection with `esp_http_client_prepare()` and `esp_http_client_request_send()`.
+- `esp_http_client_open()` in ESP-IDF v6.0 always made a new connection. The wrapper therefore reuses a connection with `esp_http_client_prepare()` and `esp_http_client_request_send()`. In v6.0.3 `esp_http_client_open()` connects only when the client is not connected. The wrapper still uses the two calls, which are the ones that `esp_http_client_open()` makes itself after connecting.
