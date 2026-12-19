@@ -16,6 +16,12 @@ Usage: test_server.py [--port 7781]
           records
   PORT+11 refuses every TLS handshake with the alert "no application protocol",
           as nginx does when a client asks for HTTP/2 where there is none
+  PORT+12 the same as PORT+1, but a warning ("unrecognized name") arrives
+          directly before the server's certificate
+  PORT+13 https://, with a good certificate, but the server knows only cipher
+          suites with CBC (TLS 1.2)
+  PORT+14 the same as PORT+1, but one bit is wrong in the first record of data
+          that the server sends (TLS 1.2 connections only)
 
 HTTP addresses:
   GET  /hello             a short text, with the header "X-Test: yes"
@@ -54,7 +60,10 @@ import ws_session       # noqa: E402
 from ws_session import pattern      # noqa: E402
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-TLS_PORTS = ((1, 'server'), (2, 'wrong_issuer'), (3, 'wrong_host'), (4, 'expired'))
+CBC_ONLY = 'ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES256-SHA384'     # OpenSSL's names
+# Port offset, certificate, cipher suites (None: what Python offers).
+TLS_PORTS = ((1, 'server', None), (2, 'wrong_issuer', None), (3, 'wrong_host', None), (4, 'expired', None),
+             (13, 'server', CBC_ONLY))
 
 quiet = False
 
@@ -219,7 +228,63 @@ def two_records():
     return cut
 
 
-RELAYS = ((9, small_packets), (10, two_records))    # PORT+5 to PORT+8 belong to h2_server.py and grpc_server.py
+def whole_records():
+    """Returns a function that takes the bytes as they come and gives the TLS
+    records that are complete: 5 bytes of header (type, version, length) and
+    the content."""
+    have = b''
+
+    def records(data):
+        nonlocal have
+        have += data
+        while len(have) >= 5 and len(have) >= 5 + int.from_bytes(have[3:5], 'big'):
+            end = 5 + int.from_bytes(have[3:5], 'big')
+            record, have = have[:end], have[end:]
+            yield record
+    return records
+
+
+def warning_first():
+    """A record of type 21 (alert) with the two bytes "warning" and 112
+    ("unrecognized name") in front of the server's certificate, both in one
+    packet. Some servers send this warning early in a handshake when they do
+    not know the host name asked for; a client reads on. The handshake itself
+    is not changed. Only TLS 1.2 shows the certificate openly; a TLS 1.3
+    connection passes unchanged."""
+    records, encrypted = whole_records(), False
+
+    def cut(data):
+        nonlocal encrypted
+        for record in records(data):
+            encrypted = encrypted or record[0] == 20    # ChangeCipherSpec
+            if record[0] == 22 and not encrypted and record[5:6] == b'\x0b':      # the message "certificate"
+                record = bytes([21]) + record[1:3] + bytes([0, 2, 1, 112]) + record
+            yield record
+    return cut
+
+
+def damaged_record():
+    """One bit changed in the first record of data that the server sends: in
+    its last byte, which belongs to the checksum of the record. In TLS 1.2
+    that is the first record of type 23 after the server's ChangeCipherSpec
+    (type 20) and Finished (type 22). A TLS 1.3 handshake has no record of
+    type 22 after type 20, so such a connection passes unchanged."""
+    records, seen = whole_records(), 0
+
+    def cut(data):
+        nonlocal seen
+        for record in records(data):
+            if (seen, record[0]) in ((0, 20), (1, 22)):
+                seen += 1
+            elif seen == 2 and record[0] == 23 and len(record) > 5:
+                record = record[:-1] + bytes([record[-1] ^ 1])
+                seen = 3
+            yield record
+    return cut
+
+
+# PORT+5 to PORT+8 belong to h2_server.py and grpc_server.py.
+RELAYS = ((9, small_packets), (10, two_records), (12, warning_first), (14, damaged_record))
 
 
 def relay(conn, peer, port, cut):
@@ -249,6 +314,7 @@ def relay(conn, peer, port, cut):
 
 
 REFUSING = 11       # the port offset
+LAST = 14           # the highest port offset in use
 
 
 def refuse_protocol(conn):
@@ -269,9 +335,13 @@ def start(port, certs_dir, be_quiet=False):
     quiet = be_quiet
     srv = echo_server.tcp_listener(port)
     threading.Thread(target=echo_server.serve, args=(srv, handle), daemon=True).start()
-    for offset, stem in TLS_PORTS:
+    for offset, stem, suites in TLS_PORTS:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(os.path.join(certs_dir, stem + '.pem'), os.path.join(certs_dir, stem + '.key'))
+        if suites is not None:
+            # The list is for TLS 1.2. TLS 1.3 has cipher suites of its own, none with CBC.
+            context.maximum_version = ssl.TLSVersion.TLSv1_2
+            context.set_ciphers(suites)
         srv = echo_server.tcp_listener(port + offset)
         threading.Thread(target=echo_server.serve,
                          args=(srv, lambda c, p, ctx=context: handle(c, p, ctx)), daemon=True).start()
@@ -293,7 +363,7 @@ def main() -> int:
         start(args.port, certs_dir)
     except OSError as e:
         print(f'ERROR: cannot listen on ports {args.port} to {args.port + 4}, '
-              f'{args.port + 9} to {args.port + REFUSING}: {e}', file=sys.stderr)
+              f'{args.port + 9} to {args.port + LAST}: {e}', file=sys.stderr)
         return 1
     print(f'http://{host}:{args.port}  https://{host}:{args.port + 1}  (ws:// and wss:// at /ws). '
           'Ctrl+C stops it.', flush=True)

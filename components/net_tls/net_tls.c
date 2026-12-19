@@ -382,6 +382,15 @@ static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client, u
          * over. Some servers (nginx) answer like this, others go on without
          * a protocol, see net_tls_open_alpn(). */
         net_set_errorf("the server does not speak %s on this port", tls->alpn_list[0]);
+#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
+    } else if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE && is_client &&
+               tls->head[1] == MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) {
+        /* The usual answer of a server that wants none of the cipher suites
+         * offered. With this option the ones with CBC are not among them
+         * (net_tls_dynamic.c), so that is the first thing to look at. */
+        net_set_error("the server refused the TLS handshake; it may need a CBC cipher suite, "
+                      "which net_tls leaves out with CONFIG_MBEDTLS_DYNAMIC_BUFFER");
+#endif
     } else if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
         net_set_error("the other side refused the TLS handshake");
     } else if (ret == MBEDTLS_ERR_SSL_INVALID_RECORD || ret == MBEDTLS_ERR_SSL_DECODE_ERROR ||

@@ -26,6 +26,9 @@ enum {
     LIVE_SPLIT = 13,        /* LIVE_HTTPS, with the server's bytes cut into small packets */
     LIVE_TWO_RECORDS = 14,  /* LIVE_HTTPS, with the server's certificate in two TLS records */
     LIVE_NO_PROTOCOL = 15,  /* refuses the TLS handshake because of the protocol asked for (ALPN) */
+    LIVE_WARNING = 16,      /* LIVE_HTTPS, with a warning in front of the server's certificate */
+    LIVE_CBC_ONLY = 17,     /* https://, good certificate, only cipher suites with CBC */
+    LIVE_DAMAGED = 18,      /* LIVE_HTTPS, with one bit wrong in the first record of data from the server */
 };
 
 /* Write "scheme://<computer>:<port><path>" into url. Fails the test if the

@@ -375,21 +375,86 @@ TEST_CASE("live: https through a connection that delivers a few bytes at a time"
     http_client_close(c);
 }
 
-TEST_CASE("live: https with the server's certificate in two TLS records", "[live]")
+/* A handshake that TLS allows, but in which the client reads two records
+ * one after the other into the same buffer, the second longer than the
+ * first. */
+static void expect_fits_or_refused(int port)
 {
     char url[96], body[64];
     live_need_tls();
-    live_url(url, sizeof(url), "https", LIVE_TWO_RECORDS, "/hello");
+    live_url(url, sizeof(url), "https", port, "/hello");
     int n = http_get(url, body, sizeof(body), NULL);
 #if CONFIG_MBEDTLS_DYNAMIC_BUFFER
-    /* The second does not fit the buffer that ESP-IDF v6.0 made for the
-     * first. net_tls must notice, or it is written over other memory. */
+    /* The second does not fit the buffer that ESP-IDF made for the first.
+     * net_tls must notice, or it is written over other memory. */
     TEST_ASSERT_EQUAL(HTTP_ERROR, n);
     TEST_ASSERT_EQUAL_STRING("a TLS record does not fit its buffer (CONFIG_MBEDTLS_DYNAMIC_BUFFER)",
                              net_last_error());
 #else
     TEST_ASSERT_GREATER_THAN_MESSAGE(0, n, net_last_error());
+    TEST_ASSERT_EQUAL_STRING("hello from the test server\n", body);
 #endif
+    TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
+    TEST_ASSERT_EQUAL(0, net_tls_open_count());
+}
+
+TEST_CASE("live: https with the server's certificate in two TLS records", "[live]")
+{
+    expect_fits_or_refused(LIVE_TWO_RECORDS);
+}
+
+/* A warning is a record that a client reads past. Some servers send this
+ * one early in the handshake when they do not know the host name asked
+ * for; here it comes directly before the certificate, which is longer. */
+TEST_CASE("live: https with a warning before the server's certificate", "[live]")
+{
+    expect_fits_or_refused(LIVE_WARNING);
+}
+
+/* With CONFIG_MBEDTLS_DYNAMIC_BUFFER=y net_tls offers no cipher suites with
+ * CBC (net_tls_dynamic.c says why), so it has none in common with this
+ * server. Without the option the same request works: the refusal is the
+ * kit's choice and nothing is wrong with the server. */
+TEST_CASE("live: https to a server that knows only CBC cipher suites", "[live]")
+{
+    char url[96], body[64];
+    live_need_tls();
+    live_url(url, sizeof(url), "https", LIVE_CBC_ONLY, "/hello");
+    int n = http_get(url, body, sizeof(body), NULL);
+#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
+    TEST_ASSERT_EQUAL_MESSAGE(HTTP_ERROR, n, "connected with a cipher suite that net_tls should not offer");
+    TEST_ASSERT_EQUAL_STRING("the server refused the TLS handshake; it may need a CBC cipher suite, "
+                             "which net_tls leaves out with CONFIG_MBEDTLS_DYNAMIC_BUFFER", net_last_error());
+#else
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, n, net_last_error());
+    TEST_ASSERT_EQUAL_STRING("hello from the test server\n", body);
+#endif
+    TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
+    TEST_ASSERT_EQUAL(0, net_tls_open_count());
+}
+
+/* One bit of the reply is wrong when it arrives. The record's checksum
+ * shows that, and mbedTLS tells the server so before it gives up. With
+ * CONFIG_MBEDTLS_DYNAMIC_BUFFER=y that message is 2 bytes longer than
+ * ESP-IDF's send buffer; they fall into what the heap adds to the block
+ * (net_tls_dynamic.c), so this test is not for a build in which the heap
+ * checks the bytes behind each block (CONFIG_HEAP_POISONING_LIGHT). */
+TEST_CASE("live: https with a damaged TLS record ends that connection and nothing else", "[live]")
+{
+    char url[96], body[64];
+    live_need_tls();
+    live_url(url, sizeof(url), "https", LIVE_DAMAGED, "/hello");
+    TEST_ASSERT_EQUAL_MESSAGE(HTTP_ERROR, http_get(url, body, sizeof(body), NULL),
+                              "took a reply whose checksum is wrong");
+#if !CONFIG_NET_HTTP_IMPL_ESPRESSIF
+    TEST_ASSERT_EQUAL_STRING("TLS receive failed (-0x7180)", net_last_error());    /* mbedTLS: invalid MAC */
+#endif
+    TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
+    TEST_ASSERT_EQUAL(0, net_tls_open_count());
+
+    live_url(url, sizeof(url), "https", LIVE_HTTPS, "/hello");
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, http_get(url, body, sizeof(body), NULL), net_last_error());
+    TEST_ASSERT_EQUAL_STRING("hello from the test server\n", body);
     TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
     TEST_ASSERT_EQUAL(0, net_tls_open_count());
 }
