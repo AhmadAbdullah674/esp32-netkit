@@ -12,5 +12,7 @@
 # Use this with net_tls only, not with code that calls mbedTLS itself or
 # with Espressif's esp_http_client: in ESP-IDF v6.0.3 (and in v6.0 and v6.1.1)
 # the option has a security hole that net_tls closes
-# (components/net_tls/net_tls_dynamic.c).
+# (components/net_tls/net_tls_dynamic.c). A build with this option checks
+# that and stops if anything but net_tls opens TLS connections
+# (tools/kit_tls_check.cmake).
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y

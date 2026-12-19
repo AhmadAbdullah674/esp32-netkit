@@ -44,6 +44,10 @@ endforeach()
 # kit_proto(): .proto files into C code (nanopb) for the apps that ask for it.
 include("${CMAKE_CURRENT_LIST_DIR}/kit_proto.cmake")
 
+# Stops a build with CONFIG_MBEDTLS_DYNAMIC_BUFFER=y in which anything but
+# net_tls opens TLS sessions.
+include("${CMAKE_CURRENT_LIST_DIR}/kit_tls_check.cmake")
+
 if(NOT BOARD)
     set(BOARD "devkit_v1")
 endif()

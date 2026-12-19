@@ -40,6 +40,11 @@ Everyday
                built with the settings for many TLS connections (tools/sdkconfig.many_tls)
   ./run.sh integration espressif
                the same, with Espressif's HTTP client behind the kit's calls
+  ./run.sh integration tls-check
+               no board needed: builds a combination that must be refused (the
+               settings for many TLS connections with Espressif's HTTP and
+               WebSocket code, which opens TLS connections of its own) and exits 0 if the build
+               was stopped for that reason (tools/kit_tls_check.cmake)
   ./run.sh internet
                tests against public web sites: HTTPS GET to google.com, printing the
                reply headers and the sizes of headers and body. Stores the root
@@ -65,7 +70,7 @@ Board settings (the app must call net_provision_serial)
                stream and compares every picture with the frames handed out;
                exit code 0 = the same
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
-               (ports 7781 to 7785 and 7790; see tools/test_server.py)
+               (ports 7781 to 7785 and 7790 to 7795; see tools/test_server.py)
   h2-server        run the HTTP/2 test server on this computer
                (port 7786 with TLS, 7787 without; see tools/h2_server.py)
   grpc-server      run the gRPC test server on this computer
@@ -147,7 +152,7 @@ elif [ "$1" = "internet" ] && [ $# -eq 1 ]; then
     # "./run.sh internet" = the tests against public web sites.
     set -- app_tests/internet internet
 elif [ "$1" = "integration" ]; then
-    fail "Use: ./run.sh integration [stress|espressif]. To build the tests only: ./run.sh app_tests/integration build"
+    fail "Use: ./run.sh integration [stress|espressif|tls-check]. To build the tests only: ./run.sh app_tests/integration build"
 elif [ "$1" = "internet" ]; then
     fail "Use: ./run.sh internet. To build the tests only: ./run.sh app_tests/internet build"
 fi
@@ -268,7 +273,29 @@ case "$CMD" in
             '') ;;
             espressif) use_build espressif -D KIT_ESPRESSIF=1 ;;
             stress)    use_build stress -D KIT_MANY_TLS=1 ;;
-            *) fail "Unknown variant '$1'. Use: ./run.sh integration [stress|espressif]" ;;
+            tls-check)
+                # A test of the build, without the board. With the settings for
+                # many TLS connections only net_tls may open TLS sessions, and
+                # a build in which other code does must stop
+                # (tools/kit_tls_check.cmake). Here Espressif's implementations
+                # are that other code. The test passes when the build is
+                # stopped by that check and leaves no firmware.
+                use_build tls_check -D KIT_MANY_TLS=1 -D KIT_ESPRESSIF=1
+                mkdir -p "$OUT"
+                LOG="$OUT/tls_check.log"
+                echo "Building a combination that must be refused (output in $APP_DIR/$LOG) ..."
+                if idf build >"$LOG" 2>&1; then
+                    fail "TLS CHECK TEST FAILED: the build went through. It has CONFIG_MBEDTLS_DYNAMIC_BUFFER=y and Espressif's esp-tls, and must be stopped."
+                fi
+                # The check's message must be there, and name Espressif's TLS.
+                grep -q '^ERROR: TLS check failed' "$LOG" && grep 'libesp-tls\.a(' "$LOG" ||
+                    fail "TLS CHECK TEST FAILED: the build failed, but not because of the TLS check. See $APP_DIR/$LOG"
+                for f in "$OUT"/*.elf "$OUT"/*.bin; do
+                    [ ! -e "$f" ] || fail "TLS CHECK TEST FAILED: the build was stopped, but left $APP_DIR/$f"
+                done
+                echo "TLS CHECK TEST PASSED: the build was stopped, and no firmware is left"
+                exit 0 ;;
+            *) fail "Unknown variant '$1'. Use: ./run.sh integration [stress|espressif|tls-check]" ;;
         esac
         PORT="$(find_port)"
         check_port_free "$PORT"
