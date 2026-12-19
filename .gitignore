@@ -6,6 +6,8 @@ build/
 *.log
 sdkconfig.old
 managed_components/
+# Written by the ESP-IDF component manager, which the kit does not use
+dependencies.lock
 
 # macOS
 .DS_Store
