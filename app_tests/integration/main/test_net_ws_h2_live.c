@@ -465,6 +465,9 @@ TEST_CASE("live: ws over http/2: servers without it are refused with the reason"
     live_url(url, sizeof(url), "wss", LIVE_HTTPS, "");
     TEST_ASSERT_NULL(ws_h2_open(url, 10000));
     TEST_ASSERT_EQUAL_STRING("the server does not speak HTTP/2 on this port", net_last_error());
+    live_url(url, sizeof(url), "wss", LIVE_NO_PROTOCOL, "");
+    TEST_ASSERT_NULL(ws_h2_open(url, 10000));
+    TEST_ASSERT_EQUAL_STRING("the server does not speak HTTP/2 on this port", net_last_error());
     live_url(url, sizeof(url), "ws", LIVE_HTTP, "");
     TEST_ASSERT_NULL(ws_h2_open(url, 3000));
     /* HTTP/2, but no WebSockets: the gRPC server. */

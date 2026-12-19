@@ -14,6 +14,8 @@ Usage: test_server.py [--port 7781]
           1 to 7 bytes, each in a packet of its own
   PORT+10 the same as PORT+1, but the server's certificate arrives in two TLS
           records
+  PORT+11 refuses every TLS handshake with the alert "no application protocol",
+          as nginx does when a client asks for HTTP/2 where there is none
 
 HTTP addresses:
   GET  /hello             a short text, with the header "X-Test: yes"
@@ -246,6 +248,19 @@ def relay(conn, peer, port, cut):
         server.close()
 
 
+REFUSING = 11       # the port offset
+
+
+def refuse_protocol(conn):
+    """Take in the client's first TLS record and answer with one of type 21
+    (alert) that holds two bytes, "fatal" and 120."""
+    with conn, conn.makefile('rb') as f:
+        head = f.read(5)
+        f.read(int.from_bytes(head[3:5], 'big'))
+        conn.sendall(bytes([21, 3, 3, 0, 2, 2, 120]))
+        f.read()        # until the client has closed
+
+
 # ---- Start ----------------------------------------------------------------
 
 def start(port, certs_dir, be_quiet=False):
@@ -264,6 +279,8 @@ def start(port, certs_dir, be_quiet=False):
         srv = echo_server.tcp_listener(port + offset)
         threading.Thread(target=echo_server.serve,
                          args=(srv, lambda c, p, cut=cut: relay(c, p, port + 1, cut())), daemon=True).start()
+    srv = echo_server.tcp_listener(port + REFUSING)
+    threading.Thread(target=echo_server.serve, args=(srv, lambda c, p: refuse_protocol(c)), daemon=True).start()
 
 
 def main() -> int:
@@ -276,7 +293,7 @@ def main() -> int:
         start(args.port, certs_dir)
     except OSError as e:
         print(f'ERROR: cannot listen on ports {args.port} to {args.port + 4}, '
-              f'{args.port + 9} and {args.port + 10}: {e}', file=sys.stderr)
+              f'{args.port + 9} to {args.port + REFUSING}: {e}', file=sys.stderr)
         return 1
     print(f'http://{host}:{args.port}  https://{host}:{args.port + 1}  (ws:// and wss:// at /ws). '
           'Ctrl+C stops it.', flush=True)

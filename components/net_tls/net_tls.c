@@ -376,6 +376,12 @@ static void explain_handshake_failure(net_tls_t *tls, int ret, bool is_client, u
         }
     } else if (ret == MBEDTLS_ERR_SSL_CONN_EOF || ret == BIO_FAILED) {
         net_set_error("connection closed during the TLS handshake");
+    } else if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE && tls->alpn_list[0] != NULL &&
+               tls->head[1] == MBEDTLS_SSL_ALERT_MSG_NO_APPLICATION_PROTOCOL) {
+        /* The two bytes of the alert were the last that bio_recv() handed
+         * over. Some servers (nginx) answer like this, others go on without
+         * a protocol, see net_tls_open_alpn(). */
+        net_set_errorf("the server does not speak %s on this port", tls->alpn_list[0]);
     } else if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
         net_set_error("the other side refused the TLS handshake");
     } else if (ret == MBEDTLS_ERR_SSL_INVALID_RECORD || ret == MBEDTLS_ERR_SSL_DECODE_ERROR ||

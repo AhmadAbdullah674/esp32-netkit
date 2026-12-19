@@ -25,6 +25,7 @@ enum {
     LIVE_GRPC_PLAIN = 12,   /* gRPC without TLS */
     LIVE_SPLIT = 13,        /* LIVE_HTTPS, with the server's bytes cut into small packets */
     LIVE_TWO_RECORDS = 14,  /* LIVE_HTTPS, with the server's certificate in two TLS records */
+    LIVE_NO_PROTOCOL = 15,  /* refuses the TLS handshake because of the protocol asked for (ALPN) */
 };
 
 /* Write "scheme://<computer>:<port><path>" into url. Fails the test if the

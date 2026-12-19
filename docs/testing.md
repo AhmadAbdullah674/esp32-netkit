@@ -60,6 +60,9 @@ Put a test here only if it cannot work on loopback. `tools/integration.py` makes
 | 7783, 7784, 7785 | | bad certificates: wrong issuer, wrong host, expired |
 | 7786, 7787 | `tools/h2_server.py` (Python `h2`) | HTTP/2 over TLS with ALPN, and without TLS; also WebSockets over HTTP/2 |
 | 7788, 7789 | `tools/grpc_server.py` (Google's `grpcio`) | gRPC over TLS, and without TLS |
+| 7790 | `tools/test_server.py` | HTTPS as on 7782, but the server's bytes arrive in pieces of 1 to 7, so that the headers of TLS records are split |
+| 7791 | | HTTPS as on 7782, but the server's certificate arrives in two TLS records |
+| 7792 | | nothing: it breaks off each TLS handshake with the alert `no_application_protocol`, as nginx does when a client asks for HTTP/2 where there is none |
 
 In the test code the ports are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
 

@@ -32,7 +32,7 @@ Apps that call `net_provision_serial(3000)` offer a prompt on the serial line at
 - Opening a connection takes about 2 seconds, nearly all of it computation. The chip runs at 160 MHz by default. With `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` in the app's `sdkconfig.defaults` it took 1.2 to 1.5 s, and all integration tests pass at that speed too. The chip then draws more current.
 - The header of a TLS record is handed to mbedTLS whole or not at all. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, ESP-IDF v6.0 reads the five bytes into a local array; if only some have arrived on a non-blocking socket, they are lost and the connection breaks. Without this guard, every connection of the split-record test failed on the board (19 December 2026).
 - A server on the board uses `certs/server.pem` and `certs/server.key`.
-- **ALPN:** `net_tls_open_alpn(host, port, protocol, timeout)` and `net_conn_open_alpn()` fail if the server does not choose the protocol. mbedTLS keeps the protocol list in the configuration, and the client configuration is shared, so such a connection gets a configuration of its own (132 bytes) with the same checks and the shared root certificate.
+- **ALPN:** `net_tls_open_alpn(host, port, protocol, timeout)` and `net_conn_open_alpn()` fail if the server does not choose the protocol. mbedTLS keeps the protocol list in the configuration, and the client configuration is shared, so such a connection gets a configuration of its own (132 bytes) with the same checks and the shared root certificate. Servers refuse in two ways: some go on without a protocol, others, such as nginx, break off the handshake with a TLS alert. Both are reported as `the server does not speak h2 on this port`.
 
 ## HTTP/1.1 client (`net_http`)
 

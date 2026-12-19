@@ -7,7 +7,7 @@ Usage: integration.py PORT [--port 7777] [--timeout 420]
 
 Makes the test certificates (tools/make_certs.py), starts the test servers
 (tools/echo_server.py on PORT to PORT+3, tools/test_server.py on PORT+4 to
-PORT+8 and PORT+13 and PORT+14, tools/h2_server.py on PORT+9 and PORT+10,
+PORT+8 and PORT+13 to PORT+15, tools/h2_server.py on PORT+9 and PORT+10,
 tools/grpc_server.py on PORT+11 and PORT+12), tells the board this computer's
 address through the setup prompt (settings test.host and test.port), then
 prints the board's output until the result line. When the board announces its
@@ -36,7 +36,7 @@ SERVER_READY = b'SERVER TEST READY '
 WEB_OFFSET = 4          # test_server.py's ports start here, after echo_server.py's
 H2_OFFSET = 9           # h2_server.py: HTTP/2 over TLS, and without TLS on the next port
 GRPC_OFFSET = 11        # grpc_server.py: gRPC over TLS, and without TLS on the next port
-LAST_OFFSET = WEB_OFFSET + max(offset for offset, _ in test_server.RELAYS)
+LAST_OFFSET = WEB_OFFSET + test_server.REFUSING
 
 
 def wait_reachable(host, port, seconds=20):
