@@ -57,7 +57,7 @@ Other work:
 - Setup prompt: a command to remove a setting or a file (today a value can only be replaced), and files larger than 16 KB for `put` (it holds the whole file in memory until the CRC is checked).
 - `08_http_server`: the page was checked with a script, not yet in a browser on a phone; a browser does not trust the test root, so `https://` shows a warning there.
 - Trim the mbedTLS configuration (about 162 KB of flash now): only the cipher suites and curves in use, no TLS server unless the app serves HTTPS. Report the sizes before and after.
-- TLS handshake takes 2.2 s (ECDHE-ECDSA P-256 in software). Try session resumption for reconnects, and measure RSA with the hardware accelerator.
+- A TLS handshake takes about 2 s (ECDHE-ECDSA P-256 in software). Try session resumption for reconnects, and measure RSA with the hardware accelerator.
 - TLS 1.3, client certificates (mutual TLS) from `certs/client.pem` and `certs/client.key`. The names are defined in `storage.h`, and nothing uses them yet.
 - Smaller TLS buffers when the server supports it (maximum fragment length; see [docs/networking.md](docs/networking.md#getting-more-memory-or-speed)).
 - WebSocket: send from one task while another receives (needs a lock around sending and an answer to whether mbedTLS allows it); answer pings that arrive in the middle of a streamed send.
@@ -88,6 +88,13 @@ Left out so far, to stay small:
 - Examples 09 and 10 trust the kit's test root through `net_tls_set_ca_pem()`. Use the root stored with `put-file` instead, and show them against a server on the internet too.
 - No Espressif variant for HTTP/2 or gRPC (the variants are for comparison only).
 - nanopb is built with the kit's compiler settings (`-Og`). Building it for size (`-Os`), as is done for nghttp2, has not been tried.
+
+### WebSockets on one connection (`net_ws_h2`)
+
+- HTTP requests on the same connection as the WebSockets. `net_http2` opens its own, so an app with both needs two TLS sessions.
+- nghttp2 is large for this job: 16 KB of its heap is the fixed send buffer, and 63 KB of flash are mostly things the component does not use. It needs eight kinds of frames and one reply header (`:status`). A small writer and reader for just those should save about 16 KB of heap and most of that flash (an estimate).
+- Reopening the connection and its WebSockets after a loss, and pings on an idle connection.
+- The board's server (`net_http_server`) speaks HTTP/1.1 only, so two boards cannot share a connection this way.
 
 ### Network tuning
 - Raise TCP upload speed above the 3 to 3.5 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts. Re-measure with `./run.sh integration`.

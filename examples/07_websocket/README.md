@@ -58,6 +58,7 @@ Code 1006 means the connection ended without a goodbye. A server that closes pro
 ## Things to try
 
 - Without encryption: use `"ws://%s:7781/ws"` in `app_main()`. Opening then takes a few hundred milliseconds, and no certificate or clock is needed.
-- Other commands of the test server (the list is at the top of `tools/test_server.py`): send the text `close-me` and the server closes with code 4001; `big:5000` makes it send 5000 bytes as one binary message, which arrives in pieces because the buffer here holds 255 bytes (`msg.final` marks the last piece).
+- Other commands of the test server (the list is at the top of `tools/ws_session.py`): send the text `close-me` and the server closes with code 4001; `big:5000` makes it send 5000 bytes as one binary message, which arrives in pieces because the buffer here holds 255 bytes (`msg.final` marks the last piece).
 - Send a message that is not in one buffer: `ws_send_begin()` with the total length, then `ws_send_part()` as often as needed.
 - A WebSocket server on the board itself: see `08_http_server`.
+- Several WebSockets to one server: each `ws_connect()` opens a connection of its own. `13_ws_h2` puts them on one connection, if the server supports that.

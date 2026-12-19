@@ -56,6 +56,17 @@ Apps that call `net_provision_serial(3000)` offer a prompt on the serial line at
 - If the reply starts before the request body is out, the rest of the body is not sent.
 - `http2_client_exchange()` takes explicit header pairs and adds none. `net_grpc` uses it.
 
+## Several WebSockets on one connection (`net_ws_h2`)
+
+[websocket-sharing.md](websocket-sharing.md) explains when to use it and what the server needs. In short:
+
+- `ws_connect()` in `net_ws` is HTTP/1.1: one TCP connection for each WebSocket, with any server. `net_ws_h2` opens one HTTP/2 connection and carries each WebSocket in a stream (RFC 8441). A server without that is refused when the connection is opened, with the reason in `net_last_error()`.
+- The WebSockets are ordinary `ws_t` objects, made with `ws_attach()`, so all functions of `net_ws.h` work on them.
+- Each connection has a task, `ws_h2`, with 4 KB of stack and priority 6. It receives for all WebSockets and answers the server's HTTP/2 pings. Different WebSockets may be used from different tasks.
+- Each WebSocket has a receive buffer of 4096 bytes (`WS_H2_RX_BUFFER`), which is also what the server may send ahead. One that is not read does not stop the others.
+- A send that the server does not take within the timeout resets that WebSocket only. A failure on the TCP connection ends all of them, and so does a network that takes nothing at all for that long.
+- One lock guards the connection, and no task holds it while it waits for the network. Two calls of `net_conn` were added for this. `net_conn_send_some()` sends as much as the network takes now and returns how much that was. `net_conn_wait()` waits until there is something to receive, room to send, or either of them, and may run while other tasks use the connection. TCP sockets have the same two: `net_tcp_send_some()` and `net_wait()`.
+
 ## gRPC client (`net_grpc`)
 
 - Unary calls only: `grpc_open(url, timeout_ms)`, `grpc_set_metadata()`, `grpc_call(ch, "/pkg.Service/Method", req_fields, &req, reply_fields, &reply, &status)`, `grpc_status_name()`, `grpc_close()`.

@@ -21,7 +21,7 @@ What has run on hardware, and what has not.
 | `integration` | 51 tests pass: 28 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC. One of them includes the checks made from the computer |
 | `internet` | 2 tests pass |
 | `camera_streamer video-check` | passes |
-| Examples 01 to 12 | run on the board |
+| Examples 01 to 13 | run on the board |
 
 The date of these results is 19 December 2026, except for examples 01 to 08, which ran earlier that month.
 
@@ -54,7 +54,7 @@ Put a test here only if it cannot work on loopback. `tools/integration.py` makes
 | 7781 | `tools/test_server.py` | HTTP and WebSocket |
 | 7782 | | HTTPS and WSS |
 | 7783, 7784, 7785 | | bad certificates: wrong issuer, wrong host, expired |
-| 7786, 7787 | `tools/h2_server.py` (Python `h2`) | HTTP/2 over TLS with ALPN, and without TLS |
+| 7786, 7787 | `tools/h2_server.py` (Python `h2`) | HTTP/2 over TLS with ALPN, and without TLS; also WebSockets over HTTP/2 |
 | 7788, 7789 | `tools/grpc_server.py` (Google's `grpcio`) | gRPC over TLS, and without TLS |
 
 In the test code the ports are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.

@@ -37,8 +37,22 @@ net_conn_t *net_conn_accept(net_sock_t sock, bool use_tls, uint32_t timeout_ms);
 /* Send all len bytes, or fail. */
 bool net_conn_send(net_conn_t *conn, const void *data, size_t len, uint32_t timeout_ms);
 
+/* Send as much as the network takes now, without waiting. Returns the number
+ * of bytes taken, 0 if it takes none (then wait for NET_WRITABLE), or
+ * NET_ERROR. After a 0, the next thing sent must be the same data again:
+ * with TLS, a part of it may be on its way already. */
+int net_conn_send_some(net_conn_t *conn, const void *data, size_t len);
+
 /* Returns the byte count, NET_CLOSED, NET_TIMEOUT or NET_ERROR. */
 int net_conn_recv(net_conn_t *conn, void *buf, size_t cap, uint32_t timeout_ms);
+
+/* Wait until the network has brought something (NET_READABLE: data, or the
+ * end of the connection), takes something (NET_WRITABLE), or either of them
+ * (both). Returns which, 0 after timeout_ms, -1 on error. For tasks that
+ * share a connection: unlike the calls above, this one may run while another
+ * task uses it. Bytes that TLS has already taken in are not noticed, so call
+ * net_conn_recv() until it returns NET_TIMEOUT before waiting for more. */
+int net_conn_wait(net_conn_t *conn, int what, uint32_t timeout_ms);
 
 /* NULL is ignored. */
 void net_conn_close(net_conn_t *conn);

@@ -323,7 +323,7 @@ static int ws_io_recv(void *ctx, void *buf, size_t cap, uint32_t timeout_ms)
     if (!r->server->cfg.tls) {
         /* Wait here: a read that runs into the socket's timeout inside
          * httpd prints a warning every time. */
-        int ready = net_wait(r->fd, false, timeout_ms);
+        int ready = net_wait(r->fd, NET_READABLE, timeout_ms);
         if (ready <= 0) {
             return ready == 0 ? NET_TIMEOUT : NET_ERROR;
         }

@@ -27,15 +27,8 @@ HTTP addresses:
   GET  /continue-first    "100 Continue", then the real reply
   GET  /slow              answers after 5 s
 
-WebSocket at /ws: every message is echoed with its type, except these texts:
-  ping-me     the server sends a ping "abc"; after the matching pong, the text "pong-ok"
-  fragments   the server sends "fragmented" as three fragments with a ping in between
-  big:N       the server sends N pattern bytes as one binary message
-  empty       the server sends an empty binary message
-  proto       the server sends the subprotocol agreed in the handshake
-  close-me    the server closes with code 4001
-  drop        the server cuts the connection without a goodbye
-Frames from the client must be masked, as the protocol demands.
+WebSocket at /ws: every message is echoed with its type, except a few texts
+that ask for something else; tools/ws_session.py lists them.
 """
 import argparse
 import base64
@@ -43,7 +36,6 @@ import hashlib
 import os
 import socket
 import ssl
-import struct
 import sys
 import threading
 import time
@@ -52,6 +44,8 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import echo_server      # noqa: E402
 import make_certs       # noqa: E402
+import ws_session       # noqa: E402
+from ws_session import pattern      # noqa: E402
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 TLS_PORTS = ((1, 'server'), (2, 'wrong_issuer'), (3, 'wrong_host'), (4, 'expired'))
@@ -62,10 +56,6 @@ quiet = False
 def log(text):
     if not quiet:
         print(text, flush=True)
-
-
-def pattern(size, start=0):
-    return bytes((i * 7 + (i >> 8)) & 0xFF for i in range(start, start + size))
 
 
 # ---- HTTP -----------------------------------------------------------------
@@ -174,38 +164,6 @@ def handle(conn, peer, tls_context=None):
 
 # ---- WebSocket ------------------------------------------------------------
 
-def ws_frame(opcode, payload=b'', fin=True):
-    head = bytes([(0x80 if fin else 0) | opcode])
-    if len(payload) < 126:
-        head += bytes([len(payload)])
-    elif len(payload) <= 0xFFFF:
-        head += bytes([126]) + struct.pack('>H', len(payload))
-    else:
-        head += bytes([127]) + struct.pack('>Q', len(payload))
-    return head + payload
-
-
-def ws_read_frame(f):
-    """Returns (fin, opcode, payload). Raises ValueError on a protocol error."""
-    head = f.read(2)
-    if len(head) < 2:
-        raise EOFError
-    fin, opcode, size = bool(head[0] & 0x80), head[0] & 0x0F, head[1] & 0x7F
-    if head[0] & 0x70:
-        raise ValueError('reserved bits set')
-    if not head[1] & 0x80:
-        raise ValueError('client frame is not masked')
-    if size == 126:
-        size = struct.unpack('>H', f.read(2))[0]
-    elif size == 127:
-        size = struct.unpack('>Q', f.read(8))[0]
-    mask = f.read(4)
-    data = f.read(size)
-    if len(data) < size:
-        raise EOFError
-    return fin, opcode, bytes(b ^ mask[i & 3] for i, b in enumerate(data))
-
-
 def websocket(conn, f, headers):
     key = headers.get('sec-websocket-key', '')
     accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
@@ -216,52 +174,7 @@ def websocket(conn, f, headers):
         lines.append(f'Sec-WebSocket-Protocol: {protocol}')
     conn.sendall(('\r\n'.join(lines) + '\r\n\r\n').encode())
 
-    message, message_type = b'', 0
-    try:
-        while True:
-            fin, opcode, data = ws_read_frame(f)
-            if opcode == 0x8:                                   # close: answer and end
-                conn.sendall(ws_frame(0x8, data[:2]))
-                return
-            if opcode == 0x9:                                   # ping
-                conn.sendall(ws_frame(0xA, data))
-                continue
-            if opcode == 0xA:                                   # pong
-                if data == b'abc':
-                    conn.sendall(ws_frame(0x1, b'pong-ok'))
-                continue
-            if opcode in (0x1, 0x2):
-                message, message_type = data, opcode
-            elif opcode == 0x0:
-                message += data
-            else:
-                raise ValueError(f'unknown opcode {opcode}')
-            if not fin:
-                continue
-
-            text = message.decode(errors='replace') if message_type == 0x1 else None
-            if text == 'ping-me':
-                conn.sendall(ws_frame(0x9, b'abc'))
-            elif text == 'fragments':
-                conn.sendall(ws_frame(0x1, b'frag', fin=False) + ws_frame(0x9, b'mid') +
-                             ws_frame(0x0, b'men', fin=False) + ws_frame(0x0, b'ted'))
-            elif text is not None and text.startswith('big:'):
-                conn.sendall(ws_frame(0x2, pattern(int(text[4:]))))
-            elif text == 'empty':
-                conn.sendall(ws_frame(0x2))
-            elif text == 'proto':
-                conn.sendall(ws_frame(0x1, protocol.encode()))
-            elif text == 'close-me':
-                conn.sendall(ws_frame(0x8, struct.pack('>H', 4001)))
-            elif text == 'drop':
-                return
-            else:
-                conn.sendall(ws_frame(message_type, message))
-    except EOFError:
-        pass
-    except ValueError as e:
-        log(f'websocket protocol error: {e}')
-        conn.sendall(ws_frame(0x8, struct.pack('>H', 1002)))
+    ws_session.run(f.read, conn.sendall, protocol, log)
 
 
 # ---- Start ----------------------------------------------------------------

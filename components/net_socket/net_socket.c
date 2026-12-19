@@ -19,6 +19,10 @@
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 
+/* The longest wait given to lwIP at once. It counts the milliseconds in 32
+ * bits with a sign, so OSAL_WAIT_FOREVER, for one, is too much for it. */
+#define WAIT_PIECE_MS  (24 * 60 * 60 * 1000)
+
 /* Each task has its own "last error". */
 static __thread const char *t_error = "";
 static __thread char t_error_buf[96];
@@ -57,23 +61,44 @@ static int64_t now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
-/* Wait until fd can be read (or written). 1 = ready, 0 = deadline passed, -1 = error. */
-static int wait_ready(int fd, bool for_write, int64_t deadline_ms)
+/* Wait until fd can be read or written (NET_READABLE, NET_WRITABLE).
+ * Returns what it is ready for, 0 when the deadline has passed, -1 on error. */
+static int wait_ready(int fd, int what, int64_t deadline_ms)
 {
-    int64_t left = deadline_ms - now_ms();
-    if (left < 0) {
-        left = 0;
+    for (;;) {
+        int64_t left = deadline_ms - now_ms();
+        if (left < 0) {
+            left = 0;
+        }
+        bool last = left <= WAIT_PIECE_MS;
+        if (!last) {
+            left = WAIT_PIECE_MS;
+        }
+        struct timeval tv = { .tv_sec = (long)(left / 1000), .tv_usec = (long)(left % 1000) * 1000 };
+        fd_set readable, writable;
+        FD_ZERO(&readable);
+        FD_ZERO(&writable);
+        if (what & NET_READABLE) {
+            FD_SET(fd, &readable);
+        }
+        if (what & NET_WRITABLE) {
+            FD_SET(fd, &writable);
+        }
+        /* lwIP's own select. The one named select() is ESP-IDF's, for all
+         * kinds of files: it allocates memory on every call, and fails
+         * when there is none. */
+        int rc = lwip_select(fd + 1, &readable, &writable, NULL, &tv);
+        if (rc < 0) {
+            set_error_from(errno);
+            return -1;
+        }
+        if (rc > 0) {
+            return (FD_ISSET(fd, &readable) ? NET_READABLE : 0) | (FD_ISSET(fd, &writable) ? NET_WRITABLE : 0);
+        }
+        if (last) {
+            return 0;
+        }
     }
-    struct timeval tv = { .tv_sec = (long)(left / 1000), .tv_usec = (long)(left % 1000) * 1000 };
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(fd, &set);
-    int rc = select(fd + 1, for_write ? NULL : &set, for_write ? &set : NULL, NULL, &tv);
-    if (rc < 0) {
-        set_error_from(errno);
-        return -1;
-    }
-    return rc > 0 ? 1 : 0;
 }
 
 static bool set_nonblocking(int fd)
@@ -130,13 +155,13 @@ void net_set_errorf(const char *fmt, ...)
     t_error = t_error_buf;
 }
 
-int net_wait(net_sock_t sock, bool for_write, uint32_t timeout_ms)
+int net_wait(net_sock_t sock, int what, uint32_t timeout_ms)
 {
-    if (sock < 0) {
+    if (sock < 0 || (what & (NET_READABLE | NET_WRITABLE)) == 0) {
         set_error("bad argument");
         return -1;
     }
-    return wait_ready(sock, for_write, now_ms() + timeout_ms);
+    return wait_ready(sock, what, now_ms() + timeout_ms);
 }
 
 bool net_stack_init(void)
@@ -199,7 +224,7 @@ net_sock_t net_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
             close(fd);
             return NET_SOCK_INVALID;
         }
-        int ready = wait_ready(fd, true, deadline);
+        int ready = wait_ready(fd, NET_WRITABLE, deadline);
         if (ready == 0) {
             set_error("timed out");
         }
@@ -224,6 +249,23 @@ net_sock_t net_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
     return fd;
 }
 
+int net_tcp_send_some(net_sock_t sock, const void *data, size_t len)
+{
+    if (sock < 0 || data == NULL || len == 0) {
+        set_error("bad argument");
+        return NET_ERROR;
+    }
+    int n = send(sock, data, len, 0);
+    if (n >= 0) {
+        return n;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        return 0;
+    }
+    set_error_from(errno);
+    return NET_ERROR;
+}
+
 bool net_tcp_send(net_sock_t sock, const void *data, size_t len, uint32_t timeout_ms)
 {
     const uint8_t *p = data;
@@ -233,18 +275,17 @@ bool net_tcp_send(net_sock_t sock, const void *data, size_t len, uint32_t timeou
         return false;
     }
     while (len > 0) {
-        int n = send(sock, p, len, 0);
+        int n = net_tcp_send_some(sock, p, len);
+        if (n < 0) {
+            return false;
+        }
         if (n > 0) {
             p += n;
             len -= (size_t)n;
             continue;
         }
-        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-            set_error_from(errno);
-            return false;
-        }
         /* The stack's send buffer is full: wait for room. */
-        int ready = wait_ready(sock, true, deadline);
+        int ready = wait_ready(sock, NET_WRITABLE, deadline);
         if (ready == 0) {
             set_error("timed out");
         }
@@ -274,7 +315,7 @@ int net_tcp_recv(net_sock_t sock, void *buf, size_t cap, uint32_t timeout_ms)
             set_error_from(errno);
             return NET_ERROR;
         }
-        int ready = wait_ready(sock, false, deadline);
+        int ready = wait_ready(sock, NET_READABLE, deadline);
         if (ready == 0) {
             set_error("timed out");
             return NET_TIMEOUT;
@@ -363,7 +404,7 @@ net_sock_t net_tcp_accept(net_sock_t listener, char *peer_ip, size_t ip_cap, uin
             set_error_from(errno);
             return NET_SOCK_INVALID;
         }
-        int ready = wait_ready(listener, false, deadline);
+        int ready = wait_ready(listener, NET_READABLE, deadline);
         if (ready == 0) {
             set_error("timed out");
         }
@@ -435,7 +476,7 @@ int net_udp_recv_from(net_sock_t sock, void *buf, size_t cap,
             set_error_from(errno);
             return NET_ERROR;
         }
-        int ready = wait_ready(sock, false, deadline);
+        int ready = wait_ready(sock, NET_READABLE, deadline);
         if (ready == 0) {
             set_error("timed out");
             return NET_TIMEOUT;

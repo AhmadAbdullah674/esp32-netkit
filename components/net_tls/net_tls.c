@@ -95,7 +95,8 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 /* After WANT_READ / WANT_WRITE: wait for the socket. False on timeout or error. */
 static bool wait_for(net_tls_t *tls, int want, int64_t deadline)
 {
-    int ready = net_wait(tls->sock, want == MBEDTLS_ERR_SSL_WANT_WRITE, ms_left(deadline));
+    int ready = net_wait(tls->sock, want == MBEDTLS_ERR_SSL_WANT_WRITE ? NET_WRITABLE : NET_READABLE,
+                         ms_left(deadline));
     if (ready == 0) {
         net_set_error("timed out");
     }
@@ -483,6 +484,24 @@ net_tls_t *net_tls_accept(net_sock_t sock, uint32_t timeout_ms)
     return (tls != NULL) ? handshake(tls, NULL, deadline) : NULL;
 }
 
+int net_tls_send_some(net_tls_t *tls, const void *data, size_t len)
+{
+    if (tls == NULL || data == NULL || len == 0) {
+        net_set_error("bad argument");
+        return NET_ERROR;
+    }
+    /* Writes at most one TLS record (4 KB by default). */
+    int ret = mbedtls_ssl_write(&tls->ssl, data, len);
+    if (ret > 0) {
+        return ret;
+    }
+    if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        return 0;
+    }
+    net_set_errorf("TLS send failed (-0x%04X)", (unsigned)-ret);
+    return NET_ERROR;
+}
+
 bool net_tls_send(net_tls_t *tls, const void *data, size_t len, uint32_t timeout_ms)
 {
     const unsigned char *p = data;
@@ -492,19 +511,12 @@ bool net_tls_send(net_tls_t *tls, const void *data, size_t len, uint32_t timeout
         return false;
     }
     while (len > 0) {
-        /* Writes at most one TLS record (4 KB by default) per call. */
-        int ret = mbedtls_ssl_write(&tls->ssl, p, len);
-        if (ret > 0) {
-            p += ret;
-            len -= (size_t)ret;
-        } else if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            if (!wait_for(tls, ret, deadline)) {
-                return false;
-            }
-        } else {
-            net_set_errorf("TLS send failed (-0x%04X)", (unsigned)-ret);
+        int n = net_tls_send_some(tls, p, len);
+        if (n < 0 || (n == 0 && !wait_for(tls, MBEDTLS_ERR_SSL_WANT_WRITE, deadline))) {
             return false;
         }
+        p += n;
+        len -= (size_t)n;
     }
     return true;
 }
@@ -525,7 +537,8 @@ int net_tls_recv(net_tls_t *tls, void *buf, size_t cap, uint32_t timeout_ms)
             return NET_CLOSED;
         }
         if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
-            int ready = net_wait(tls->sock, ret == MBEDTLS_ERR_SSL_WANT_WRITE, ms_left(deadline));
+            int ready = net_wait(tls->sock, ret == MBEDTLS_ERR_SSL_WANT_WRITE ? NET_WRITABLE : NET_READABLE,
+                                 ms_left(deadline));
             if (ready > 0) {
                 continue;
             }
@@ -543,6 +556,15 @@ int net_tls_recv(net_tls_t *tls, void *buf, size_t cap, uint32_t timeout_ms)
         net_set_errorf("TLS receive failed (-0x%04X)", (unsigned)-ret);
         return NET_ERROR;
     }
+}
+
+int net_tls_wait(net_tls_t *tls, int what, uint32_t timeout_ms)
+{
+    if (tls == NULL) {
+        net_set_error("bad argument");
+        return -1;
+    }
+    return net_wait(tls->sock, what, timeout_ms);
 }
 
 void net_tls_close(net_tls_t *tls)

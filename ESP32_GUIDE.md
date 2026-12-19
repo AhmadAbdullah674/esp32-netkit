@@ -14,9 +14,10 @@ esp32-netkit/
 ├── env.sh             # source in every new terminal
 ├── components/        # shared components: osal, diag, storage, net_wifi, net_provision, net_socket,
 │                      #   net_time, net_tls, net_http, net_ws, net_http_server, net_http2, net_grpc,
+│                      #   net_ws_h2 (several WebSockets on one connection),
 │                      #   video (frame_src, h264_ipcm, fmp4, video, stream_http),
 │                      #   and how to build the libraries nghttp2 and nanopb
-├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp
+├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp, 13_ws_h2
 ├── apps/              # larger apps. camera_streamer: frames -> H.264 -> MP4 -> HTTP (see its README.md)
 ├── boards/            # chip, flash size and partition table of each board (docs/boards.md)
 ├── third_party/       # pinned external code fetched by setup.sh: littlefs, nghttp2, nanopb (git-ignored)
@@ -532,8 +533,9 @@ setup>                          (empty line) continue booting
 | `08_http_server` | the board as HTTP, HTTPS and WebSocket server with `net_http_server` | a browser or `curl` |
 | `09_http2` | HTTP/2 requests with `net_http2` (section 12) | `./run.sh 09_http2 h2-server` |
 | `10_grpc` | gRPC calls with `net_grpc` (section 12) | `./run.sh 10_grpc grpc-server` |
+| `13_ws_h2` | three WebSockets on one TCP connection with `net_ws_h2` (section 12) | `./run.sh 13_ws_h2 h2-server` |
 
-Each has a README with the commands and the output to expect. 05 to 07, 09 and 10 need this computer's address on the board (`set-host`); 06 and 07 also need the test root certificate (`put-file certs/root_ca.pem certs/root_ca.pem`).
+Each has a README with the commands and the output to expect. 05 to 07, 09, 10 and 13 need this computer's address on the board (`set-host`); 06 and 07 also need the test root certificate (`put-file certs/root_ca.pem certs/root_ca.pem`).
 
 ---
 
@@ -612,6 +614,10 @@ nanopb is 8 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the erro
 - `https://` is TLS, and the server must agree to HTTP/2 during the TLS handshake. Certificate and clock as for any TLS connection (section 10).
 - `http://` is HTTP/2 without TLS from the first byte, for servers set up that way (the test server, gRPC servers in a private network).
 - One request at a time on a connection. No server push, no request bodies sent in pieces.
+
+### Several WebSockets on one connection
+
+`net_ws_h2.h`: `ws_h2_open(url, timeout_ms)`, then `ws_h2_connect(h2, "/path", headers)` for each WebSocket. The result is used with the functions of `net_ws.h`. The server must support WebSockets over HTTP/2 (RFC 8441); `ws_connect()` is for all others. When it is worth it, and how to find out what a server can do: [docs/websocket-sharing.md](docs/websocket-sharing.md).
 
 ### gRPC
 

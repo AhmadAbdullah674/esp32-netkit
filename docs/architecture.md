@@ -35,6 +35,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 | `net_http_server` | `http_server_start()` with a route table, `http_reply()`, `http_req_websocket()` | HTTP/1.1 and WebSocket server, one task for each connection |
 | `net_http2` | `http2_get()`, `http2_post()`, `http2_client_*()` | HTTP/2 client on nghttp2, ALPN |
 | `net_grpc` | `grpc_open()`, `grpc_call()` | unary gRPC: message framing, deadline, status from trailers |
+| `net_ws_h2` | `ws_h2_open()`, `ws_h2_connect()`, `ws_h2_wait()` | several WebSockets on one HTTP/2 connection: streams, flow control, the receiving task |
 | `nghttp2`, `nanopb` | (libraries) | how to build the code in `third_party/` |
 | `frame_src` | `frame_src_synth()`, `frame_src_http()`, `frame_src_camera()` | where frames come from |
 | `h264_ipcm` | `h264_slice_head()`, `h264_mb_gap()`, `h264_key_picture_size()` | the bits of an uncompressed H.264 stream |

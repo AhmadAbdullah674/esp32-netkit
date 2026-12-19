@@ -50,9 +50,14 @@ void net_set_errorf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* The same from a socket error number (errno), e.g. ECONNREFUSED. */
 void net_set_error_errno(int err);
 
-/* Wait until a socket can be read (or written).
- * Returns 1 when ready, 0 after timeout_ms, -1 on error. */
-int net_wait(net_sock_t sock, bool for_write, uint32_t timeout_ms);
+/* What net_wait() waits for. Both together: for either of them. */
+#define NET_READABLE  1     /* data, or the end of the connection, has arrived */
+#define NET_WRITABLE  2     /* there is room for data to send */
+
+/* Wait until a socket can be read or written. Returns NET_READABLE,
+ * NET_WRITABLE or both, 0 after timeout_ms, -1 on error. Unlike the other
+ * calls, this one may run while another task uses the socket. */
+int net_wait(net_sock_t sock, int what, uint32_t timeout_ms);
 
 /* Look up a host name (or parse a dotted address) into "a.b.c.d". */
 bool net_resolve(const char *host, char *ip, size_t cap);
@@ -69,6 +74,11 @@ net_sock_t net_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
 /* Send all len bytes. Returns false on error or if they could not all be
  * handed to the network stack within timeout_ms. */
 bool net_tcp_send(net_sock_t sock, const void *data, size_t len, uint32_t timeout_ms);
+
+/* Send as much as there is room for now, without waiting. Returns the
+ * number of bytes taken, 0 if there is no room (then wait for NET_WRITABLE),
+ * or NET_ERROR. */
+int net_tcp_send_some(net_sock_t sock, const void *data, size_t len);
 
 /* Receive whatever has arrived, up to cap bytes.
  * Returns the byte count, NET_CLOSED, NET_TIMEOUT or NET_ERROR. */

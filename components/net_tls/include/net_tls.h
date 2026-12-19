@@ -87,9 +87,17 @@ net_tls_t *net_tls_accept(net_sock_t sock, uint32_t timeout_ms);
 /* Send all len bytes, or fail. */
 bool net_tls_send(net_tls_t *tls, const void *data, size_t len, uint32_t timeout_ms);
 
+/* Send as much as the network takes now, without waiting. See
+ * net_conn_send_some(). */
+int net_tls_send_some(net_tls_t *tls, const void *data, size_t len);
+
 /* Receive up to cap bytes.
  * Returns the byte count, NET_CLOSED, NET_TIMEOUT or NET_ERROR. */
 int net_tls_recv(net_tls_t *tls, void *buf, size_t cap, uint32_t timeout_ms);
+
+/* Wait until the network has brought something or takes something. May run
+ * while another task uses the connection. See net_conn_wait(). */
+int net_tls_wait(net_tls_t *tls, int what, uint32_t timeout_ms);
 
 /* Say goodbye to the server and free everything. NULL is ignored. */
 void net_tls_close(net_tls_t *tls);

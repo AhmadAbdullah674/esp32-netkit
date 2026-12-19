@@ -26,9 +26,23 @@ Addresses:
   GET  /goaway            answers, then says goodbye (GOAWAY) and closes the connection
   GET  /reset?code=N      resets the stream with HTTP/2 error code N (default 7, REFUSED_STREAM)
   POST /early             answers at once, without reading the request body
+
+WebSockets over HTTP/2 (RFC 8441: method CONNECT with ":protocol: websocket"),
+any number of them on one connection:
+  /ws                     every message is echoed; tools/ws_session.py lists the
+                          texts that ask for something else
+  /ws?limit=N             the same, and from now on the server allows N streams
+                          at a time on this connection
+  /ws-reset               accepted, then the stream is reset
+  /ws-hangup              accepted, then the server closes the whole connection
+  /ws-deaf                accepted, but nothing is read: after 64 KB the client has to wait
+  /ws-goaway              like /ws, but first the server says that it takes no new streams
+                          (GOAWAY); it goes on with those it has and stays connected
+  /ws-refused?size=N      refused with status 403 and a body of N bytes
 """
 import argparse
 import os
+import select
 import socket
 import ssl
 import sys
@@ -39,10 +53,14 @@ import h2.config
 import h2.connection
 import h2.events
 import h2.exceptions
+import h2.settings
+from hyperframe.frame import GoAwayFrame
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import echo_server      # noqa: E402
 import kit_env          # noqa: E402
+import ws_session       # noqa: E402
+from ws_session import pattern      # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -54,19 +72,78 @@ def log(text):
         print(text, flush=True)
 
 
-def pattern(size, start=0):
-    """The same bytes as pattern() in test_server.py and live_pattern() on the board."""
-    return bytes((i * 7 + (i >> 8)) & 0xFF for i in range(start, start + size))
+class WebSocketStream:
+    """The stream of one WebSocket, as ws_session.run() wants it: read() and
+    send(), which wait. The session runs in a thread of its own."""
+
+    def __init__(self, connection, stream_id):
+        self.connection = connection
+        self.stream_id = stream_id
+        self.received = bytearray()
+        self.deaf = False       # nothing is ever read
+        self.ended = False      # the client has ended its side
+        self.gone = False       # the stream was reset, or the connection has ended
+
+    def read(self, size):
+        data = b''
+        with self.connection.changed:
+            while len(data) < size and not self.gone:
+                if self.received:
+                    part = bytes(self.received[:size - len(data)])
+                    del self.received[:len(part)]
+                    data += part
+                    # Only now may the client send that much more.
+                    self.connection.conn.acknowledge_received_data(len(part), self.stream_id)
+                    self.connection.flush()
+                elif self.ended:
+                    break
+                else:
+                    self.connection.changed.wait()
+        return data
+
+    def send(self, data):
+        conn = self.connection.conn
+        with self.connection.changed:
+            while data:
+                if self.gone:
+                    raise OSError('the stream has ended')
+                n = min(conn.local_flow_control_window(self.stream_id), conn.max_outbound_frame_size, len(data))
+                if n <= 0:
+                    self.connection.changed.wait()
+                    continue
+                conn.send_data(self.stream_id, data[:n])
+                data = data[n:]
+                self.connection.flush()
+
+    def serve(self, protocol):
+        try:
+            ws_session.run(self.read, self.send, protocol, log)
+        except (OSError, h2.exceptions.H2Error):
+            pass    # the client reset the stream, or went away
+        with self.connection.changed:
+            if not self.gone:
+                try:
+                    self.connection.conn.end_stream(self.stream_id)
+                except h2.exceptions.H2Error:
+                    pass
+                self.connection.flush()
 
 
 class Connection:
-    """One client connection. A lock guards the HTTP/2 state and the socket,
-    because delayed replies (/slow) are sent from a timer thread."""
+    """One client connection. The thread that runs run() does all reading
+    and writing of the socket. Delayed replies (/slow) and WebSockets have
+    threads of their own: they change the HTTP/2 state with the lock held
+    and then wake that thread, which sends."""
 
     def __init__(self, sock, peer):
         self.sock = sock
         self.peer = peer
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)   # something arrived: for WebSocketStream
+        self.wake_read, self.wake_write = os.pipe()
+        self.websockets = {}    # stream id -> WebSocketStream
+        self.hang_up = False
+        self.extra = b''        # frames made here, to send after those of self.conn
         self.conn = h2.connection.H2Connection(
             config=h2.config.H2Configuration(client_side=False, header_encoding='utf-8'))
         self.requests = {}      # stream id -> [headers, bytearray body]
@@ -76,28 +153,91 @@ class Connection:
         self.close_after = False
 
     def flush(self):
-        data = self.conn.data_to_send()
-        if data:
-            self.sock.sendall(data)
+        """Have what the HTTP/2 state wants to send sent, soon."""
+        os.write(self.wake_write, b'.')
 
     def run(self):
+        try:
+            self.serve()
+        finally:
+            with self.changed:
+                for ws in self.websockets.values():
+                    ws.gone = True
+                self.changed.notify_all()
+                # Threads still running may call flush(): the pipe closes
+                # with this object.
+
+    def __del__(self):
+        os.close(self.wake_read)
+        os.close(self.wake_write)
+
+    def serve(self):
+        # Say that WebSockets are welcome (RFC 8441).
+        self.conn.local_settings = h2.settings.Settings(
+            client=False, initial_values={
+                h2.settings.SettingCodes.ENABLE_CONNECT_PROTOCOL: 1,
+                h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: 100,
+            })
         with self.lock:
             self.conn.initiate_connection()
-            self.flush()
         while True:
-            data = self.sock.recv(65535)
-            if not data:
-                return
             with self.lock:
-                for event in self.conn.receive_data(data):
-                    self.handle(event)
-                self.flush()
-                if self.close_after and not self.sending:
+                data = self.conn.data_to_send() + self.extra
+                self.extra = b''
+                done = self.hang_up or (self.close_after and not self.sending)
+            if data:
+                self.sock.sendall(data)
+            if done:
+                return
+            # TLS may hold received bytes that the socket no longer shows.
+            pending = isinstance(self.sock, ssl.SSLSocket) and self.sock.pending() > 0
+            ready = [self.sock] if pending else select.select([self.sock, self.wake_read], [], [])[0]
+            if self.wake_read in ready:
+                os.read(self.wake_read, 65536)
+            if self.sock in ready:
+                data = self.sock.recv(65535)
+                if not data:
                     return
+                with self.changed:
+                    for event in self.conn.receive_data(data):
+                        self.handle(event)
+                    self.changed.notify_all()
+
+    def websocket(self, stream_id, headers):
+        """A CONNECT request for the protocol "websocket"."""
+        url = urlsplit(headers.get(':path', '/'))
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        log(f'WebSocket {headers.get(":path")} from {self.peer[0]} (stream {stream_id})')
+        if url.path == '/ws-refused':
+            self.reply(stream_id, 403, pattern(int(query.get('size', '0'))))
+            return
+        if url.path not in ('/ws', '/ws-reset', '/ws-hangup', '/ws-deaf', '/ws-goaway'):
+            self.reply(stream_id, 404, 'nothing here\n')
+            return
+        if 'limit' in query:
+            self.conn.update_settings({h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS: int(query['limit'])})
+        protocol = headers.get('sec-websocket-protocol', '').split(',')[0].strip()
+        self.conn.send_headers(stream_id, [(':status', '200'), ('server', 'kit-h2-test')] +
+                               ([('sec-websocket-protocol', protocol)] if protocol else []))
+        if url.path == '/ws-reset':
+            self.conn.reset_stream(stream_id, error_code=2)     # INTERNAL_ERROR
+        elif url.path == '/ws-hangup':
+            self.hang_up = True
+        else:
+            if url.path == '/ws-goaway':
+                # Not with h2's close_connection(), which ends the streams too.
+                self.extra += GoAwayFrame(0, last_stream_id=stream_id).serialize()
+            self.websockets[stream_id] = ws = WebSocketStream(self, stream_id)
+            ws.deaf = url.path == '/ws-deaf'
+            if not ws.deaf:
+                threading.Thread(target=ws.serve, args=(protocol,), daemon=True).start()
 
     def handle(self, event):
         if isinstance(event, h2.events.RequestReceived):
             headers = dict(event.headers)
+            if headers.get(':method') == 'CONNECT' and headers.get(':protocol') == 'websocket':
+                self.websocket(event.stream_id, headers)
+                return
             self.requests[event.stream_id] = [headers, bytearray()]
             if urlsplit(headers.get(':path', '')).path == '/early':
                 # The reply does not need the body: answer, and tell the
@@ -106,16 +246,33 @@ class Connection:
                 self.conn.reset_stream(event.stream_id, error_code=0)
                 del self.requests[event.stream_id]
         elif isinstance(event, h2.events.DataReceived):
+            if event.stream_id in self.websockets:
+                ws = self.websockets[event.stream_id]
+                if ws.deaf:
+                    # The stream gets no more room, but the connection does, for the others.
+                    if event.flow_controlled_length > 0:
+                        self.conn.increment_flow_control_window(event.flow_controlled_length)
+                    return
+                # Acknowledged when the session reads it, except for padding.
+                ws.received += event.data
+                padding = event.flow_controlled_length - len(event.data)
+                if padding:
+                    self.conn.acknowledge_received_data(padding, event.stream_id)
+                return
             self.conn.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
             if event.stream_id in self.requests:
                 self.requests[event.stream_id][1] += event.data
         elif isinstance(event, h2.events.StreamEnded):
+            if event.stream_id in self.websockets:
+                self.websockets[event.stream_id].ended = True
             if event.stream_id in self.requests:
                 headers, body = self.requests.pop(event.stream_id)
                 self.request(event.stream_id, headers, bytes(body))
         elif isinstance(event, h2.events.StreamReset):
             self.requests.pop(event.stream_id, None)
             self.sending.pop(event.stream_id, None)
+            if event.stream_id in self.websockets:
+                self.websockets.pop(event.stream_id).gone = True
         elif isinstance(event, h2.events.WindowUpdated):
             for stream_id in list(self.sending):
                 self.send_more(stream_id)
@@ -147,7 +304,6 @@ class Connection:
                 return
             self.conn.send_data(stream_id, body[:n], end_stream=(n == len(body) and trailers is None))
             body = body[n:]
-            self.flush()
         if trailers is not None:
             self.conn.send_headers(stream_id, trailers, end_stream=True)
         del self.sending[stream_id]

@@ -76,9 +76,10 @@ Each has a README with the commands and the output to expect.
 | [10_grpc](examples/10_grpc) | a gRPC call |
 | [11_protobuf](examples/11_protobuf) | protobuf messages, no network |
 | [12_cpp](examples/12_cpp) | an app in C++: a small web server |
+| [13_ws_h2](examples/13_ws_h2) | three WebSockets on one TCP connection, for servers that support it |
 | [camera_streamer](apps/camera_streamer) | a larger app: live H.264 video over HTTP, from a test pattern or from frames sent by a computer (there is no camera driver yet) |
 
-Examples 05, 06, 07, 09 and 10 talk to a test server on your computer; `run.sh` has a command to start each one.
+Examples 05, 06, 07, 09, 10 and 13 talk to a test server on your computer; `run.sh` has a command to start each one.
 
 ## Components
 
@@ -97,6 +98,7 @@ Examples 05, 06, 07, 09 and 10 talk to a test server on your computer; `run.sh` 
 | `net_http_server` | HTTP/1.1 and WebSocket server, one task per connection |
 | `net_http2` | HTTP/2 client, on nghttp2 |
 | `net_grpc` | gRPC client, one request and one reply per call |
+| `net_ws_h2` | several WebSockets on one TCP connection (WebSocket over HTTP/2) |
 | `nghttp2`, `nanopb` | build files for the two libraries; `kit_proto()` turns `.proto` files into C during the build |
 | `frame_src`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | the parts of `camera_streamer`: frame sources, H.264 and MP4 writers, pipeline, HTTP output |
 
@@ -146,6 +148,7 @@ Each command exits with 0 when everything passed. See [docs/testing.md](docs/tes
 - [docs/architecture.md](docs/architecture.md): how the parts fit together
 - [docs/boards.md](docs/boards.md): choosing a board, adding one, and where pins go
 - [docs/networking.md](docs/networking.md): what each network component does, and its limits
+- [docs/websocket-sharing.md](docs/websocket-sharing.md): several WebSockets on one TCP connection
 - [docs/measurements.md](docs/measurements.md): speed, memory and flash
 - [docs/testing.md](docs/testing.md): the test projects and the servers behind them
 - [docs/video.md](docs/video.md): the video path and the camera

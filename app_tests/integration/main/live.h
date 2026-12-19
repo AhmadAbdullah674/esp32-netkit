@@ -4,7 +4,10 @@
 /* Shared by the live tests: where the computer's test servers are. */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+
+#include "net_ws.h"
 
 /* Ports of the test servers on the computer (tools/echo_server.py,
  * test_server.py, h2_server.py, grpc_server.py), counted from the setting
@@ -30,7 +33,13 @@ void live_url(char *url, size_t cap, const char *scheme, int port_offset, const 
  * TLS needs them. Fails the test if the time cannot be fetched. */
 void live_need_tls(void);
 
-/* Byte i of the test pattern (the same as pattern() in tools/test_server.py). */
+/* Checks on an open WebSocket to the echo at /ws, however it was opened
+ * (defined in test_net_ws_live.c). They fail the test if something is wrong. */
+void live_ws_ask(ws_t *ws, const char *text, const char *want);     /* send text, expect the reply want */
+void live_ws_echo_binary(ws_t *ws, size_t size);                    /* size pattern bytes there and back */
+void live_ws_server_messages(ws_t *ws);     /* pings, fragments, empty and long messages from the server */
+
+/* Byte i of the test pattern (the same as pattern() in tools/ws_session.py). */
 static inline uint8_t live_pattern(size_t i)
 {
     return (uint8_t)(i * 7 + (i >> 8));

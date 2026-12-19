@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "net_conn.h"
 #include "net_http.h"
 #include "net_http_server.h"
 #include "net_socket.h"
@@ -508,6 +509,109 @@ static void ws_checks(const char *url)
     ws_close(ws);
 }
 
+/* A transport for ws_attach() whose data has arrived only as far as the
+ * test says. */
+typedef struct {
+    const uint8_t *data;
+    size_t arrived;
+    size_t taken;
+    uint32_t longest_wait;      /* the longest time it was asked to wait */
+    uint8_t sent[64];
+    size_t sent_len;
+} script_t;
+
+static int script_recv(void *ctx, void *buf, size_t cap, uint32_t timeout_ms)
+{
+    script_t *s = ctx;
+    size_t n = s->arrived - s->taken;
+    s->longest_wait = timeout_ms > s->longest_wait ? timeout_ms : s->longest_wait;
+    if (n == 0) {
+        net_set_error("timed out");
+        return NET_TIMEOUT;
+    }
+    n = n < cap ? n : cap;
+    memcpy(buf, s->data + s->taken, n);
+    s->taken += n;
+    return (int)n;
+}
+
+static bool script_send(void *ctx, const void *data, size_t len, uint32_t timeout_ms)
+{
+    script_t *s = ctx;
+    (void)timeout_ms;
+    if (len > sizeof(s->sent) - s->sent_len) {
+        return false;
+    }
+    memcpy(s->sent + s->sent_len, data, len);
+    s->sent_len += len;
+    return true;
+}
+
+TEST_CASE("ws: frames that arrive byte by byte do not make ws_recv() wait", "[ws]")
+{
+    enum { HEAD = 16, SIZE = 300, END = 4 };
+    /* From a server: the text "hello", a ping "abc", 300 bytes, and a goodbye. */
+    static uint8_t from_server[HEAD + SIZE + END] = {
+        0x81, 5, 'h', 'e', 'l', 'l', 'o', 0x89, 3, 'a', 'b', 'c', 0x82, 126, SIZE >> 8, SIZE & 0xFF,
+    };
+    static const uint8_t goodbye[END] = { 0x88, 2, 1000 >> 8, 1000 & 0xFF };
+    for (size_t i = 0; i < SIZE; i++) {
+        from_server[HEAD + i] = test_pattern(i);
+    }
+    memcpy(from_server + HEAD + SIZE, goodbye, END);
+
+    script_t s = { .data = from_server };
+    const ws_io_t io = { script_recv, script_send, NULL, &s };
+    ws_t *ws = ws_attach(&io, true, 5000);
+    TEST_ASSERT_NOT_NULL(ws);
+    uint8_t buf[32];
+    char text[8] = "";
+    size_t text_len = 0, bytes = 0;
+    ws_msg_t msg;
+    int n;
+    for (s.arrived = 1; s.arrived <= sizeof(from_server); s.arrived++) {
+        while ((n = ws_recv(ws, buf, sizeof(buf), &msg, 0)) > 0) {
+            for (int i = 0; i < n; i++) {
+                if (msg.type == WS_TEXT && text_len < sizeof(text) - 1) {
+                    text[text_len++] = (char)buf[i];
+                } else {
+                    TEST_ASSERT_EQUAL_HEX8(test_pattern(bytes), buf[i]);
+                    bytes++;
+                }
+            }
+        }
+        TEST_ASSERT_EQUAL(s.arrived < sizeof(from_server) ? WS_TIMEOUT : WS_CLOSED, n);
+    }
+    TEST_ASSERT_EQUAL_STRING("hello", text);
+    TEST_ASSERT_EQUAL(SIZE, bytes);
+    TEST_ASSERT_EQUAL(1000, ws_close_code(ws));
+    TEST_ASSERT_EQUAL_MESSAGE(0, s.longest_wait, "it waited for the rest of a frame");
+    /* Both were answered, with a mask: the ping and the goodbye. */
+    TEST_ASSERT_EQUAL((2 + 4 + 3) + (2 + 4 + 2), s.sent_len);
+    TEST_ASSERT_EQUAL_HEX8(0x8A, s.sent[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x88, s.sent[9]);
+    ws_close(ws);
+
+    /* From a client: the longest header there is, 14 bytes. */
+    static const uint8_t from_client[] = {
+        0x82, 0x80 | 127, 0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3, 4, 'a' ^ 1, 'b' ^ 2, 'c' ^ 3,
+    };
+    s = (script_t){ .data = from_client };
+    ws = ws_attach(&io, false, 5000);
+    TEST_ASSERT_NOT_NULL(ws);
+    for (s.arrived = 1; s.arrived <= sizeof(from_client); s.arrived++) {
+        n = ws_recv(ws, buf, sizeof(buf), &msg, 0);
+        if (s.arrived <= 14) {
+            TEST_ASSERT_EQUAL(WS_TIMEOUT, n);
+        } else {
+            TEST_ASSERT_EQUAL(1, n);
+            TEST_ASSERT_EQUAL_HEX8('a' + (s.arrived - 15), buf[0]);
+            TEST_ASSERT_EQUAL(s.arrived == sizeof(from_client), msg.final);
+        }
+    }
+    ws_close(ws);
+}
+
 TEST_CASE("ws: text, binary up to 70 KB, fragments, ping", "[ws]")
 {
     need_http();
@@ -614,6 +718,38 @@ TEST_CASE("tls: https and wss, with heap and time of a handshake", "[tls]")
     upload_in_pieces(TLS_BASE, "/sum", 20000, false);
     upload_in_pieces(TLS_BASE, "/echo", 3000, true);
     ws_checks("wss://127.0.0.1:8443/ws");
+}
+
+/* What tasks need that share a connection. */
+TEST_CASE("tls: waiting and sending apart from each other, also without TLS", "[http][tls]")
+{
+    static const char request[] = "GET / HTTP/1.1\r\nHost: board\r\nConnection: close\r\n\r\n";
+    char buf[64];
+    need_http();
+    need_https();
+    for (int tls = 0; tls < 2; tls++) {
+        net_conn_t *c = net_conn_open("127.0.0.1", tls ? HTTPS_PORT : HTTP_PORT, tls, 5000);
+        TEST_ASSERT_NOT_NULL_MESSAGE(c, net_last_error());
+        uint64_t start = osal_time_ms();
+        TEST_ASSERT_EQUAL_MESSAGE(0, net_conn_wait(c, NET_READABLE, 100), "nothing was sent yet");
+        TEST_ASSERT_GREATER_THAN(80, (uint32_t)(osal_time_ms() - start));
+        TEST_ASSERT_EQUAL(NET_WRITABLE, net_conn_wait(c, NET_READABLE | NET_WRITABLE, 1000));
+
+        TEST_ASSERT_EQUAL_MESSAGE(strlen(request), net_conn_send_some(c, request, strlen(request)), net_last_error());
+        TEST_ASSERT_EQUAL(NET_READABLE, net_conn_wait(c, NET_READABLE, 5000));
+        int n, total = 0;
+        while ((n = net_conn_recv(c, buf, sizeof(buf), 5000)) > 0) {
+            total += n;
+        }
+        TEST_ASSERT_EQUAL(NET_CLOSED, n);
+        TEST_ASSERT_GREATER_THAN(20, total);
+        /* With TLS the goodbye comes first and the end of the TCP connection a little later. */
+        TEST_ASSERT_EQUAL_MESSAGE(NET_READABLE, net_conn_wait(c, NET_READABLE, 1000),
+                                  "the end of the connection must be noticed too");
+        net_conn_close(c);
+    }
+    TEST_ASSERT_EQUAL(-1, net_conn_wait(NULL, NET_READABLE, 0));
+    TEST_ASSERT_EQUAL(NET_ERROR, net_conn_send_some(NULL, request, 1));
 }
 
 TEST_CASE("tls: refuses to connect when the checks cannot be made", "[tls]")

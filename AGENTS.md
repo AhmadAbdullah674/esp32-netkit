@@ -44,7 +44,7 @@ The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3,
 
 1. **Portable core:** `h264_ipcm`, `fmp4` and `video` are pure C without operating system or ESP-IDF calls. Keep them that way.
 2. **Port layer:** `osal.h`, `net_socket.h`, `storage.h`, `net_wifi.h` and `frame_src.h` hide the platform. ESP-IDF, FreeRTOS and lwIP headers belong in the `.c` files behind them, not in public headers. `net_tls` uses mbedTLS directly.
-3. **Protocols:** `net_http`, `net_ws`, `net_http_server`, `net_http2` and `net_grpc` run on `net_conn` (one connection type for plain TCP and TLS).
+3. **Protocols:** `net_http`, `net_ws`, `net_http_server`, `net_http2`, `net_grpc` and `net_ws_h2` run on `net_conn` (one connection type for plain TCP and TLS).
 4. **Apps** call the kit's headers, not `xTaskCreate` or `esp_*` functions. `examples/01_hello`, which is Espressif's own example, is the exception.
 
 Small size in flash and RAM comes before completeness. Put a feature that is left out in [LATER.md](LATER.md).
@@ -113,6 +113,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 | Choosing and adding boards, pins | [docs/boards.md](docs/boards.md) |
 | Why is it built this way? Flash layout, components | [docs/architecture.md](docs/architecture.md) |
 | Wi-Fi, TLS, HTTP, HTTP/2, gRPC, protobuf: behaviour and limits | [docs/networking.md](docs/networking.md) |
+| Several WebSockets on one TCP connection | [docs/websocket-sharing.md](docs/websocket-sharing.md) |
 | Speed, flash and RAM figures | [docs/measurements.md](docs/measurements.md) |
 | Test projects, test servers, certificates, status on hardware | [docs/testing.md](docs/testing.md) |
 | H.264, MP4, the video pipeline, camera wiring | [docs/video.md](docs/video.md) |

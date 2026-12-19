@@ -18,13 +18,14 @@
  *     ws_close(ws);
  *
  * Pings from the other side are answered inside ws_recv(), so call it
- * regularly (a timeout of 0 only looks at what has already arrived).
+ * regularly. A timeout of 0 only looks at what has already arrived.
  *
  * The same ws_t functions serve connections accepted by the HTTP server on
- * this device (net_http_server.h).
+ * this device (net_http_server.h), and several WebSockets that share one
+ * TCP connection to a server that supports it (net_ws_h2.h).
  *
  * A ws_t may be used by one task at a time. A connection uses about
- * 1.1 KB of heap (plus TLS for wss://).
+ * 1.2 KB of heap (plus TLS for wss://).
  *
  * Kept out on purpose, to stay small: compression (permessage-deflate)
  * and checking that received text is valid UTF-8.
@@ -68,7 +69,9 @@ typedef struct {
 /* Connect and do the opening handshake. url starts with ws:// or wss://.
  * headers: extra request header lines, each ending in "\r\n" (for example
  * "Sec-WebSocket-Protocol: chat\r\n"), or NULL. timeout_ms applies to the
- * handshake and to every later send. Returns NULL on failure. */
+ * handshake and to every later send. wss:// needs what net_tls.h needs: a
+ * root certificate and the clock. Returns NULL on failure, and
+ * net_last_error() (net_socket.h) says why. */
 ws_t *ws_connect(const char *url, const char *headers, uint32_t timeout_ms);
 
 /* Send one whole message. */

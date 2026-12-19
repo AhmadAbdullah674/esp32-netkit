@@ -78,6 +78,16 @@ bool net_conn_send(net_conn_t *conn, const void *data, size_t len, uint32_t time
                              : net_tcp_send(conn->sock, data, len, timeout_ms);
 }
 
+int net_conn_send_some(net_conn_t *conn, const void *data, size_t len)
+{
+    if (conn == NULL) {
+        net_set_error("not connected");
+        return NET_ERROR;
+    }
+    return conn->tls != NULL ? net_tls_send_some(conn->tls, data, len)
+                             : net_tcp_send_some(conn->sock, data, len);
+}
+
 int net_conn_recv(net_conn_t *conn, void *buf, size_t cap, uint32_t timeout_ms)
 {
     if (conn == NULL) {
@@ -86,6 +96,16 @@ int net_conn_recv(net_conn_t *conn, void *buf, size_t cap, uint32_t timeout_ms)
     }
     return conn->tls != NULL ? net_tls_recv(conn->tls, buf, cap, timeout_ms)
                              : net_tcp_recv(conn->sock, buf, cap, timeout_ms);
+}
+
+int net_conn_wait(net_conn_t *conn, int what, uint32_t timeout_ms)
+{
+    if (conn == NULL) {
+        net_set_error("not connected");
+        return -1;
+    }
+    return conn->tls != NULL ? net_tls_wait(conn->tls, what, timeout_ms)
+                             : net_wait(conn->sock, what, timeout_ms);
 }
 
 void net_conn_close(net_conn_t *conn)

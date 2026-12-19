@@ -29,6 +29,7 @@
 #define OP_PING          0x9
 #define OP_PONG          0xA
 
+#define HEAD_MAX         14     /* longest frame header: 2 bytes, 8 for the length, 4 for the mask */
 #define CONTROL_MAX      125    /* longest payload of a close, ping or pong */
 #define CLOSE_WAIT_MS    2000
 
@@ -43,6 +44,13 @@ struct ws {
     uint16_t close_code;
     unsigned pongs;
     uint32_t timeout_ms;
+
+    /* Receiving: the header of the next frame, as far as it has arrived,
+     * and the payload of a control frame. */
+    uint8_t rx_head[HEAD_MAX];
+    uint8_t rx_head_len;
+    uint8_t rx_control[CONTROL_MAX];
+    uint8_t rx_control_len;
 
     /* Receiving: the data frame being read. */
     uint32_t rx_left;       /* payload bytes not yet read */
@@ -239,34 +247,41 @@ bool ws_ping(ws_t *ws)
         net_set_error("the WebSocket is closed or in the middle of a message");
         return false;
     }
-    return send_control(ws, OP_PING, NULL, 0);
+    if (!send_control(ws, OP_PING, NULL, 0)) {
+        ws->closed = true;      /* part of it may be out: nothing can follow */
+        return false;
+    }
+    return true;
 }
 
 /* ---- Receiving --------------------------------------------------------- */
 
-/* Read exactly len bytes. With may_time_out, WS_TIMEOUT is returned when
- * not even the first byte arrives within first_timeout; once a frame has
- * begun, the rest of it must follow within the connection's timeout.
- * Returns 1, WS_TIMEOUT, WS_CLOSED or WS_ERROR. */
-static int read_exact(ws_t *ws, uint8_t *buf, size_t len, uint32_t first_timeout, bool may_time_out)
+/* The connection has ended: n is what io.recv returned. */
+static int connection_ended(ws_t *ws, int n)
 {
-    size_t got = 0;
-    while (got < len) {
-        int n = ws->io.recv(ws->io.ctx, buf + got, len - got, got == 0 ? first_timeout : ws->timeout_ms);
-        if (n > 0) {
-            got += (size_t)n;
-            continue;
-        }
-        if (n == NET_TIMEOUT && got == 0 && may_time_out) {
+    ws->closed = true;
+    if (n == NET_CLOSED) {
+        ws->close_code = 1006;
+        net_set_error("connection closed");
+        return WS_CLOSED;
+    }
+    return WS_ERROR;
+}
+
+/* Fill buf up to want bytes; *have of them are there already. If the time
+ * runs out first, what has arrived stays for the next call.
+ * Returns 1, WS_TIMEOUT, WS_CLOSED or WS_ERROR. */
+static int collect(ws_t *ws, uint8_t *buf, uint8_t *have, size_t want, uint64_t deadline)
+{
+    while (*have < want) {
+        int n = ws->io.recv(ws->io.ctx, buf + *have, want - *have, ms_left(deadline));
+        if (n == NET_TIMEOUT) {
             return WS_TIMEOUT;
         }
-        ws->closed = true;
-        if (n == NET_CLOSED) {
-            ws->close_code = 1006;
-            net_set_error("connection closed");
-            return WS_CLOSED;
+        if (n <= 0) {
+            return connection_ended(ws, n);
         }
-        return WS_ERROR;
+        *have += (uint8_t)n;
     }
     return 1;
 }
@@ -284,10 +299,10 @@ static int protocol_error(ws_t *ws)
 /* Read the next frame header. Control frames are handled here.
  * Returns 1 when a data frame has begun, 0 after a control frame,
  * or WS_TIMEOUT, WS_CLOSED, WS_ERROR. */
-static int next_frame(ws_t *ws, uint32_t timeout_ms)
+static int next_frame(ws_t *ws, uint64_t deadline)
 {
-    uint8_t h[8];
-    int r = read_exact(ws, h, 2, timeout_ms, true);
+    const uint8_t *h = ws->rx_head;
+    int r = collect(ws, ws->rx_head, &ws->rx_head_len, 2, deadline);
     if (r < 0) {
         return r;
     }
@@ -302,32 +317,35 @@ static int next_frame(ws_t *ws, uint32_t timeout_ms)
     if ((h[0] & 0x70) != 0 || masked == ws->client || (control && (!fin || len > CONTROL_MAX))) {
         return protocol_error(ws);
     }
-    if (len == 126) {
-        if ((r = read_exact(ws, h, 2, ws->timeout_ms, false)) < 0) {
-            return r;
-        }
-        len = ((uint32_t)h[0] << 8) | h[1];
-    } else if (len == 127) {
-        if ((r = read_exact(ws, h, 8, ws->timeout_ms, false)) < 0) {
-            return r;
-        }
-        if ((h[0] | h[1] | h[2] | h[3]) != 0) {
-            ws->closed = true;
-            net_set_error("message too large (4 GB or more)");
-            return WS_ERROR;
-        }
-        len = ((uint32_t)h[4] << 24) | ((uint32_t)h[5] << 16) | ((uint32_t)h[6] << 8) | h[7];
-    }
-    if (masked && (r = read_exact(ws, ws->rx_mask, 4, ws->timeout_ms, false)) < 0) {
+    /* A length of 126 or more follows in 2 or 8 bytes, then the mask. */
+    size_t long_len = (len == 126) ? 2 : (len == 127) ? 8 : 0;
+    size_t head_len = 2 + long_len + (masked ? 4 : 0);
+    if ((r = collect(ws, ws->rx_head, &ws->rx_head_len, head_len, deadline)) < 0) {
         return r;
     }
+    if (long_len == 8 && (h[2] | h[3] | h[4] | h[5]) != 0) {
+        ws->closed = true;
+        net_set_error("message too large (4 GB or more)");
+        return WS_ERROR;
+    }
+    if (long_len > 0) {
+        len = 0;
+        for (size_t i = 2; i < 2 + long_len; i++) {
+            len = (len << 8) | h[i];
+        }
+    }
+    if (control && (r = collect(ws, ws->rx_control, &ws->rx_control_len, len, deadline)) < 0) {
+        return r;
+    }
+    if (masked) {
+        memcpy(ws->rx_mask, h + head_len - 4, 4);
+    }
     ws->rx_off = 0;
+    ws->rx_head_len = 0;        /* all of it has arrived: what comes next is another header */
+    ws->rx_control_len = 0;
 
     if (control) {
-        uint8_t payload[CONTROL_MAX];
-        if (len > 0 && (r = read_exact(ws, payload, len, ws->timeout_ms, false)) < 0) {
-            return r;
-        }
+        uint8_t *payload = ws->rx_control;
         if (masked) {
             xor_mask(payload, len, ws->rx_mask, &ws->rx_off);
         }
@@ -385,7 +403,7 @@ int ws_recv(ws_t *ws, void *buf, size_t cap, ws_msg_t *msg, uint32_t timeout_ms)
     bool final = false;
     for (;;) {
         if (ws->rx_left == 0) {
-            int r = next_frame(ws, ms_left(deadline));
+            int r = next_frame(ws, deadline);
             if (r == WS_TIMEOUT && got > 0) {
                 break;
             }
@@ -418,13 +436,7 @@ int ws_recv(ws_t *ws, void *buf, size_t cap, ws_msg_t *msg, uint32_t timeout_ms)
             return WS_TIMEOUT;
         }
         if (n <= 0) {
-            ws->closed = true;
-            if (n == NET_CLOSED) {
-                ws->close_code = 1006;
-                net_set_error("connection closed");
-                return WS_CLOSED;
-            }
-            return WS_ERROR;
+            return connection_ended(ws, n);
         }
         if (ws->rx_masked) {
             xor_mask(out + got, (size_t)n, ws->rx_mask, &ws->rx_off);

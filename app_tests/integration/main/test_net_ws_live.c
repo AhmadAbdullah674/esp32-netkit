@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "diag.h"
 #include "live.h"
 #include "net_socket.h"
 #include "net_tls.h"
@@ -42,7 +43,7 @@ static int recv_message(ws_t *ws, void *buf, size_t cap, ws_type_t *type)
 }
 
 /* Send text and expect the reply text. */
-static void ask(ws_t *ws, const char *text, const char *want)
+void live_ws_ask(ws_t *ws, const char *text, const char *want)
 {
     char buf[64];
     ws_type_t type;
@@ -56,7 +57,7 @@ static void ask(ws_t *ws, const char *text, const char *want)
 
 /* Send size pattern bytes as one binary message; compare the echo, which
  * the server sends once it has the whole message. */
-static void echo_binary(ws_t *ws, size_t size)
+void live_ws_echo_binary(ws_t *ws, size_t size)
 {
     enum { CHUNK = 1024 };
     uint8_t *buf = malloc(CHUNK);
@@ -90,16 +91,20 @@ static void echo_binary(ws_t *ws, size_t size)
 
 static void text_and_binary(const char *scheme, int port)
 {
+    diag_heap_t before, with;
+    diag_get_heap(&before);
     ws_t *ws = open_ws(scheme, port, NULL);
-    ask(ws, "hello from the board", "hello from the board");
-    ask(ws, "gr\xC3\xBC\xC3\x9F" "e", "gr\xC3\xBC\xC3\x9F" "e");     /* UTF-8 passes through */
+    diag_get_heap(&with);
+    printf("%s: an open connection uses %u bytes of heap\n", scheme, (unsigned)(before.free - with.free));
+    live_ws_ask(ws, "hello from the board", "hello from the board");
+    live_ws_ask(ws, "gr\xC3\xBC\xC3\x9F" "e", "gr\xC3\xBC\xC3\x9F" "e");     /* UTF-8 passes through */
 
     static const size_t sizes[] = { 0, 1, 125, 126, 127, 1000, 65535, 65536 };
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
-        echo_binary(ws, sizes[i]);
+        live_ws_echo_binary(ws, sizes[i]);
     }
     uint64_t start = osal_time_ms();
-    echo_binary(ws, 200000);
+    live_ws_echo_binary(ws, 200000);
     unsigned ms = (unsigned)(osal_time_ms() - start);
     printf("%s: 200 KB binary message there and back in %u ms (%u kbit/s each way)\n",
            scheme, ms, (unsigned)(2 * 200000 * 8 / (ms > 0 ? ms : 1)));
@@ -111,24 +116,24 @@ TEST_CASE("live: ws text and binary messages up to 200 KB", "[live]")
     text_and_binary("ws", LIVE_HTTP);
 }
 
-TEST_CASE("live: ws what the server sends: ping, fragments, big and empty messages", "[live]")
+/* The connection must have been opened with the subprotocol "kit-test". */
+void live_ws_server_messages(ws_t *ws)
 {
     enum { CAP = 1024 };
     uint8_t *buf = malloc(CAP);
     TEST_ASSERT_NOT_NULL(buf);
     ws_type_t type;
     ws_msg_t msg = { 0 };
-    ws_t *ws = open_ws("ws", LIVE_HTTP, "Sec-WebSocket-Protocol: kit-test\r\n");
 
     /* Our extra header reached the server. */
-    ask(ws, "proto", "kit-test");
+    live_ws_ask(ws, "proto", "kit-test");
     /* The server pings; only if our pong carries its data does it send this text. */
-    ask(ws, "ping-me", "pong-ok");
+    live_ws_ask(ws, "ping-me", "pong-ok");
     /* Three fragments with a ping in between arrive as one message. */
-    ask(ws, "fragments", "fragmented");
+    live_ws_ask(ws, "fragments", "fragmented");
     /* Our own ping is answered. */
     TEST_ASSERT_TRUE(ws_ping(ws));
-    ask(ws, "after ping", "after ping");
+    live_ws_ask(ws, "after ping", "after ping");
     TEST_ASSERT_EQUAL(1, ws_pong_count(ws));
     /* A message sent as fragments is put together by the server. */
     TEST_ASSERT_TRUE(ws_send_fragment(ws, WS_TEXT, "in ", 3, false));
@@ -159,6 +164,12 @@ TEST_CASE("live: ws what the server sends: ping, fragments, big and empty messag
     free(buf);
     TEST_ASSERT_TRUE_MESSAGE(same, "data lost or changed");
     TEST_ASSERT_EQUAL(70000, got);
+}
+
+TEST_CASE("live: ws what the server sends: ping, fragments, big and empty messages", "[live]")
+{
+    ws_t *ws = open_ws("ws", LIVE_HTTP, "Sec-WebSocket-Protocol: kit-test\r\n");
+    live_ws_server_messages(ws);
     ws_close(ws);
 }
 

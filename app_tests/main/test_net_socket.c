@@ -20,6 +20,7 @@
 #define ECHO_PORT       7801    /* TCP and UDP echo */
 #define CLOSE_PORT      7802    /* TCP: accepts, then closes at once */
 #define UNUSED_PORT     7803    /* nothing listens */
+#define LATE_PORT       7804    /* TCP: see the test of long timeouts */
 
 /* ---- Echo server on the board (uses the server half of net_socket) ----- */
 
@@ -173,6 +174,68 @@ TEST_CASE("socket: receive times out when nothing arrives", "[net_socket]")
     TEST_ASSERT_EQUAL_INT(1, net_tcp_recv(s, &byte, 1, 1000));
     TEST_ASSERT_EQUAL_UINT8('k', byte);
     net_close(s);
+}
+
+TEST_CASE("socket: sending without waiting stops when there is no room", "[net_socket]")
+{
+    start_servers();
+    uint8_t buf[1024];      /* with smaller pieces lwIP loses some: it keeps 6 unread ones for a socket */
+    size_t sent = 0, got = 0;
+    int n;
+    net_sock_t s = net_tcp_connect(LOOPBACK, ECHO_PORT, 2000);
+    TEST_ASSERT_NOT_EQUAL(NET_SOCK_INVALID, s);
+    TEST_ASSERT_EQUAL_INT(NET_WRITABLE, net_wait(s, NET_READABLE | NET_WRITABLE, 1000));
+
+    /* The echo is not read, so sooner or later everything on the way is full. */
+    do {
+        for (size_t i = 0; i < sizeof(buf); i++) {
+            buf[i] = (uint8_t)((sent + i) * 31);
+        }
+        n = net_tcp_send_some(s, buf, sizeof(buf));
+        sent += (n > 0) ? (size_t)n : 0;
+    } while (n > 0 || (n == 0 && net_wait(s, NET_WRITABLE, 500) == NET_WRITABLE));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, n, net_last_error());
+    printf("no more room after %u bytes\n", (unsigned)sent);
+
+    /* All of it comes back, in order. */
+    while (got < sent) {
+        n = net_tcp_recv(s, buf, sizeof(buf), 2000);
+        TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, n, net_last_error());
+        for (int i = 0; i < n; i++) {
+            TEST_ASSERT_EQUAL_HEX8((uint8_t)((got + (size_t)i) * 31), buf[i]);
+        }
+        got += (size_t)n;
+    }
+    TEST_ASSERT_EQUAL_UINT32(sent, got);
+    TEST_ASSERT_EQUAL_INT(NET_WRITABLE, net_wait(s, NET_WRITABLE, 1000));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, net_wait(s, 0, 100), "waits for nothing");
+    net_close(s);
+}
+
+static void call_late_task(void *arg)
+{
+    (void)arg;
+    osal_sleep_ms(200);
+    net_sock_t s = net_tcp_connect(LOOPBACK, LATE_PORT, 2000);
+    osal_sleep_ms(200);
+    net_tcp_send(s, "L", 1, 1000);
+    net_close(s);
+}
+
+TEST_CASE("socket: a timeout may be as long as a number can say", "[net_socket]")
+{
+    start_servers();
+    uint8_t byte = 0;
+    net_sock_t listener = net_tcp_listen(LATE_PORT, 1);
+    TEST_ASSERT_NOT_EQUAL(NET_SOCK_INVALID, listener);
+    TEST_ASSERT_NOT_NULL(osal_task_create("t_late", call_late_task, NULL, 3072, 5, OSAL_CORE_ANY));
+    net_sock_t conn = net_tcp_accept(listener, NULL, 0, OSAL_WAIT_FOREVER);
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(NET_SOCK_INVALID, conn, net_last_error());
+    int n = net_tcp_recv(conn, &byte, 1, (uint32_t)INT32_MAX + 1);
+    net_close(conn);
+    net_close(listener);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, n, net_last_error());
+    TEST_ASSERT_EQUAL_UINT8('L', byte);
 }
 
 TEST_CASE("socket: the other side closing is seen as NET_CLOSED", "[net_socket]")
