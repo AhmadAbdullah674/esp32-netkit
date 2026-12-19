@@ -2,7 +2,7 @@
 
 esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0 (FreeRTOS). `apps/camera_streamer/` is the largest app built on it.
 
-The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM).
+The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM). The ESP32-S3-DevKitC-1 builds.
 
 ## Layout
 
@@ -35,6 +35,7 @@ The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flas
 
 - `<app>` is a folder name under `examples/` or `apps/`, a path from the repo root (`app_tests`), or any path.
 - `run.sh` and `analyze.sh` activate the environment themselves and have a `help` command. The full reference is [ESP32_GUIDE.md](ESP32_GUIDE.md).
+- `BOARD=<name>` in front of either script selects a folder under `boards/`; the default is `devkit_v1`. Other boards build in `build_<name>/`.
 - The serial port is found automatically; set `ESPPORT=/dev/...` if there are several. Only one program can hold it.
 - `./run.sh <app>` and `./run.sh <app> monitor` do not end by themselves. In a script or an agent session, use `build`, `flash`, `test`, `integration` or `internet`.
 - `erase` and `erase-data` delete what is stored on the board, including Wi-Fi credentials. Run them only when asked to.
@@ -81,7 +82,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 
 - **An app or example:** use the skill [new-app](.claude/skills/new-app/SKILL.md). An example has under about 100 lines of user code where possible and a README with output captured from a board.
 - **A component:** use the skill [add-component](.claude/skills/add-component/SKILL.md). It comes with tests in `app_tests` and, if it is something users call, an example.
-- **A board:** add `boards/<name>/sdkconfig.defaults` and `partitions.csv`; `-D BOARD=<name>` selects it. Keep settings that belong to a board out of the apps.
+- **A board:** add `boards/<name>/sdkconfig.defaults` and `partitions.csv`, as described in [docs/boards.md](docs/boards.md). Keep settings that belong to a board out of the apps.
 
 ## Testing
 
@@ -109,6 +110,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 
 | Question | File |
 |---|---|
+| Choosing and adding boards, pins | [docs/boards.md](docs/boards.md) |
 | Why is it built this way? Flash layout, components | [docs/architecture.md](docs/architecture.md) |
 | Wi-Fi, TLS, HTTP, HTTP/2, gRPC, protobuf: behaviour and limits | [docs/networking.md](docs/networking.md) |
 | Speed, flash and RAM figures | [docs/measurements.md](docs/measurements.md) |

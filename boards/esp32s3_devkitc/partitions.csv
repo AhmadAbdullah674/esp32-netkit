@@ -1,0 +1,15 @@
+# ESP32-S3-DevKitC-1, 8 MB flash, one app.
+#
+#   0x000000  bootloader + partition table (fixed, not listed here)
+#   0x009000  nvs       24 KB    used internally by the Wi-Fi driver (calibration, its own settings)
+#   0x00F000  phy_init   4 KB    radio calibration defaults
+#   0x010000  factory    3 MB    the app
+#   0x310000  app_data  4.9 MB   LittleFS, mounted at /data: settings, Wi-Fi credentials, certificates, keys
+#   0x7F0000  coredump  64 KB    reserved for crash dumps (not enabled yet)
+#
+# Name,    Type, SubType,  Offset,   Size
+nvs,       data, nvs,      0x9000,   0x6000
+phy_init,  data, phy,      0xF000,   0x1000
+factory,   app,  factory,  0x10000,  0x300000
+app_data,  data, littlefs, 0x310000, 0x4E0000
+coredump,  data, coredump, 0x7F0000, 0x10000

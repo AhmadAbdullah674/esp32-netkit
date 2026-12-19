@@ -7,7 +7,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 - **ESP-IDF v6.0 with FreeRTOS, in C.** Arduino is not used. Zephyr was considered and rejected for this board: its ESP32 camera driver (`video_esp32_dvp`) is for the LCD_CAM peripheral of the ESP32-S3 and later and not for the original ESP32, it receives Wi-Fi fixes later than ESP-IDF, and its memory tuning is different. Bare metal and Rust (esp-hal, esp-radio) were rejected because the Wi-Fi library needs an RTOS anyway and neither has a camera driver for the original ESP32's I2S peripheral.
 - **ESP-IDF is not a git submodule.** `setup.sh` clones the pinned tag (`IDF_VERSION`) into `esp-idf/`, so a zip download of the repo works too.
 - **Third-party code is fetched by `setup.sh`** into `third_party/` at the tags listed in `THIRD_PARTY`. Nothing is downloaded during a build, and the component manager is not used.
-- **One board so far:** DevKit V1. Settings that depend on the board are in `boards/devkit_v1/`, so that others can be added.
+- **Boards are folders under `boards/`** with a configuration and a partition table. Only the DevKit V1 has been tested. See [boards.md](boards.md).
 - **One app on a board at a time.** There is a single app partition and no slot for over-the-air updates.
 - **Compactness before completeness.** Flash and RAM decide which protocol features are in. What was left out is listed in [LATER.md](../LATER.md).
 
@@ -44,7 +44,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 
 ## Flash layout
 
-The partition table is `boards/devkit_v1/partitions.csv`.
+This is the DevKit V1's partition table, `boards/devkit_v1/partitions.csv`.
 
 | Partition | Offset | Size | Holds |
 |---|---|---|---|

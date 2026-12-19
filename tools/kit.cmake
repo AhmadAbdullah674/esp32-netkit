@@ -16,7 +16,8 @@
 # Later files win. Defaults only apply when sdkconfig is created: after
 # changing them, delete the app's sdkconfig (./run.sh <app> clean).
 #
-# Choose a board with -D BOARD=<name>; the default is devkit_v1.
+# The board is a folder under boards/: BOARD=<name> ./run.sh ..., or
+# idf.py -D BOARD=<name>. The default is devkit_v1. See docs/boards.md.
 
 get_filename_component(KIT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 

@@ -18,7 +18,7 @@ esp32-netkit/
 │                      #   and how to build the libraries nghttp2 and nanopb
 ├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp
 ├── apps/              # larger apps. camera_streamer: frames -> H.264 -> MP4 -> HTTP (see its README.md)
-├── boards/devkit_v1/  # flash size and partition table for this board
+├── boards/            # chip, flash size and partition table of each board (docs/boards.md)
 ├── third_party/       # pinned external code fetched by setup.sh: littlefs, nghttp2, nanopb (git-ignored)
 ├── .tools/            # made by setup.sh: the chosen Python, and kit_env (Python packages for the
 │                      #   protobuf generator and the HTTP/2 and gRPC test servers) (git-ignored)
@@ -41,7 +41,7 @@ Toolchains, OpenOCD, GDB and the IDF Python venv live in `~/.espressif/` (outsid
 
 ```bash
 ./setup.sh            # Python check, ESP-IDF v6.0 clone, esp32 toolchain
-./setup.sh esp32,esp32s3   # more chips
+./setup.sh esp32,esp32s3   # more chips; choosing and adding boards: docs/boards.md
 ```
 
 The script is safe to run again. The manual steps it performs are below, for reference.
@@ -640,5 +640,5 @@ Flash, measured in the builds of the examples (December 2026):
 | `10_grpc`, whole app | 988 KB |
 | `11_protobuf`, whole app (no Wi-Fi) | 186 KB |
 
-RAM: an open HTTP/2 connection takes about 23 KB of heap, 16 KB of it a send buffer inside nghttp2, plus about 23 KB if it uses TLS. This is worked out from structure sizes, not measured. Whether these examples and their tests have run on a board is recorded in [docs/testing.md](docs/testing.md#status-on-the-board).
+RAM: an open HTTP/2 connection takes about 28 KB of heap, 16 KB of it a send buffer inside nghttp2, and about 50 KB with TLS (measured on the board). More figures are in [docs/measurements.md](docs/measurements.md).
 

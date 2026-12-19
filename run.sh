@@ -10,6 +10,7 @@
 # <app> is a folder name under examples/ or apps/ (e.g. 02_tasks), "app_tests", or a path.
 # Run "./run.sh help" for the commands.
 # Serial port: found automatically, or set ESPPORT=/dev/...
+# Board: devkit_v1, or set BOARD=<folder under boards/>  (docs/boards.md)
 
 set -eu
 
@@ -21,6 +22,8 @@ usage() {
     cat <<'USAGE'
 Usage: ./run.sh list
        ./run.sh <app> [command] [args]
+       BOARD=<name> ./run.sh <app> [command] [args]
+                    for another board: a folder under boards/ (default: devkit_v1)
 
 Everyday
   run          build, flash, open the monitor (default)
@@ -95,7 +98,7 @@ Debug
 
 Housekeeping
   menuconfig   edit the configuration
-  clean        delete build output
+  clean        delete build output (of all boards)
   erase-data   erase only the stored files and settings (asks first)
   erase        erase the whole flash chip (asks first)
 USAGE
@@ -148,6 +151,9 @@ shift
 [ $# -gt 0 ] && shift
 START_DIR="$(pwd)"
 
+BOARD="${BOARD:-devkit_v1}"
+[ -f "$ROOT/boards/$BOARD/sdkconfig.defaults" ] || fail "No board named '$BOARD'. Boards: $(ls "$ROOT/boards" | tr '\n' ' ')(see docs/boards.md)"
+
 if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
 elif [ -f "$ROOT/apps/$APP/CMakeLists.txt" ];     then APP_DIR="$ROOT/apps/$APP"
 elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
@@ -187,10 +193,25 @@ check_port_free() {
     [ -z "$holder" ] || fail "$1 is in use by $holder. Close it and try again."
 }
 
-# Debug builds live in build_debug/ with their own sdkconfig.
-# KIT_DEBUG makes tools/kit.cmake add tools/sdkconfig.debug to the defaults.
-debug_args() {
-    DEBUG_ARGS=(-B build_debug -D "SDKCONFIG=build_debug/sdkconfig" -D KIT_DEBUG=1)
+# Where a build goes, and the idf.py arguments for it. The default board builds
+# in build/ with the app's sdkconfig. Every other board, and the variants
+# "debug" and "espressif", have a folder with an sdkconfig of their own.
+#   use_build VARIANT [more idf.py arguments]
+use_build() {
+    OUT=build
+    [ "$BOARD" = "devkit_v1" ] || OUT="${OUT}_$BOARD"
+    [ -z "$1" ] || OUT="${OUT}_$1"
+    shift
+    BUILD_ARGS=(-B "$OUT" -D "BOARD=$BOARD")
+    [ "$OUT" = "build" ] || BUILD_ARGS+=(-D "SDKCONFIG=$OUT/sdkconfig")
+    [ $# -eq 0 ] || BUILD_ARGS+=("$@")
+}
+idf() { idf.py "${BUILD_ARGS[@]}" "$@"; }
+
+# Name of a compiler tool for the chip of the current build, e.g. xtensa-esp32-elf-gdb.
+chip_tool() {
+    prefix="$(grep -o 'CONFIG_SDK_TOOLPREFIX="[^"]*"' "$OUT/config/sdkconfig.h" 2>/dev/null | cut -d'"' -f2 || true)"
+    echo "${prefix:-xtensa-esp32-elf-}$1"
 }
 
 # Newest app ELF: prefer the normal build unless only a debug build exists.
@@ -219,14 +240,15 @@ find_file() {
 }
 
 cd "$APP_DIR"
+use_build ""
 
 case "$CMD" in
-    build)      idf.py build ;;
-    flash)      PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" flash ;;
-    monitor)    PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" monitor ;;
-    run)        PORT="$(find_port)"; check_port_free "$PORT"; idf.py -p "$PORT" flash monitor ;;
-    menuconfig) idf.py menuconfig ;;
-    clean)      rm -rf build build_debug build_espressif sdkconfig sdkconfig.old
+    build)      idf build ;;
+    flash)      PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash ;;
+    monitor)    PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" monitor ;;
+    run)        PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash monitor ;;
+    menuconfig) idf menuconfig ;;
+    clean)      rm -rf build build_* sdkconfig sdkconfig.old
                 echo "Removed build output and sdkconfig in $APP_DIR (settings are rebuilt from the defaults)" ;;
 
     integration)
@@ -235,10 +257,9 @@ case "$CMD" in
         # "espressif": the same tests with Espressif's implementations behind the
         # kit's calls (tools/sdkconfig.espressif), built into build_espressif/.
         if [ "${1:-}" = "espressif" ]; then
-            idf.py -B build_espressif -D "SDKCONFIG=build_espressif/sdkconfig" -D KIT_ESPRESSIF=1 -p "$PORT" flash
-        else
-            idf.py -p "$PORT" flash
+            use_build espressif -D KIT_ESPRESSIF=1
         fi
+        idf -p "$PORT" flash
         python "$ROOT/tools/integration.py" "$PORT"
         ;;
 
@@ -247,14 +268,14 @@ case "$CMD" in
         # folder is stored on the board first.
         PORT="$(find_port)"
         check_port_free "$PORT"
-        idf.py -p "$PORT" flash
+        idf -p "$PORT" flash
         python "$ROOT/tools/internet.py" "$PORT" --root "$APP_DIR/root_ca.pem"
         ;;
 
     test)
         PORT="$(find_port)"
         check_port_free "$PORT"
-        idf.py -p "$PORT" flash
+        idf -p "$PORT" flash
         python "$ROOT/tools/wait_tests.py" "$PORT" "${1:-300}"
         ;;
 
@@ -263,19 +284,19 @@ case "$CMD" in
         ;;
 
     debug)
-        debug_args
+        use_build debug -D KIT_DEBUG=1
         PORT="$(find_port)"
         check_port_free "$PORT"
-        idf.py "${DEBUG_ARGS[@]}" build
-        if ! grep -q '^CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME=y' build_debug/sdkconfig; then
+        idf build
+        if ! grep -q '^CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME=y' "$OUT/sdkconfig"; then
             fail "GDB support is not in this build. Add 'diag' (or 'esp_gdbstub') to PRIV_REQUIRES in $APP_DIR/main/CMakeLists.txt, then run: ./run.sh $APP clean"
         fi
         echo "In the monitor: Ctrl+C opens GDB, Ctrl+] exits. GDB commands: ./run.sh $APP tasks-help"
-        idf.py "${DEBUG_ARGS[@]}" -p "$PORT" flash monitor
+        idf -p "$PORT" flash monitor
         ;;
     gdb)
-        debug_args
-        ELF="$(find_elf build_debug)" || fail "No debug build. Run first: ./run.sh $APP debug"
+        use_build debug -D KIT_DEBUG=1
+        ELF="$(find_elf "$OUT")" || fail "No debug build. Run first: ./run.sh $APP debug"
         PORT="$(find_port)"
         check_port_free "$PORT"
         # Ctrl+C (0x03) on the serial line makes the running program enter its GDB stub.
@@ -284,13 +305,13 @@ import serial, sys, time
 s = serial.Serial()
 s.port, s.baudrate, s.dtr, s.rts = sys.argv[1], 115200, False, False
 s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
-        xtensa-esp32-elf-gdb -ex "set serial baud 115200" -ex "target remote $PORT" "$ELF"
+        "$(chip_tool gdb)" -ex "set serial baud 115200" -ex "target remote $PORT" "$ELF"
         ;;
     decode)
         [ $# -ge 1 ] || fail "Give the addresses from the crash, e.g.: ./run.sh $APP decode 0x400d1234 0x400d5678"
-        ELF="$(find_elf build build_debug)" || fail "No build found. Run: ./run.sh $APP build"
+        ELF="$(find_elf "$OUT" "${OUT}_debug")" || fail "No build found. Run: ./run.sh $APP build"
         echo "Using $ELF"
-        xtensa-esp32-elf-addr2line -pfiaC -e "$ELF" "$@"
+        "$(chip_tool addr2line)" -pfiaC -e "$ELF" "$@"
         ;;
 
     erase)
@@ -299,7 +320,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         printf 'Erase ALL flash on %s (app, settings, stored files)? [y/N] ' "$PORT"
         read -r answer
         [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
-        idf.py -p "$PORT" erase-flash
+        idf -p "$PORT" erase-flash
         ;;
 
     wifi-set)
@@ -309,7 +330,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
   WIFI password: <password>"
         PORT="$(find_port)"
         check_port_free "$PORT"
-        idf.py -p "$PORT" flash
+        idf -p "$PORT" flash
         python "$ROOT/tools/board_setup.py" "$PORT" --wifi "$FILE" \
             --wait "WIFI CONNECTED" --wait "WIFI NOT CONNECTED"
         ;;
@@ -399,9 +420,9 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
                 fail "This app names no .proto files. In main/CMakeLists.txt, add nanopb to PRIV_REQUIRES
 and, after idf_component_register(...), the line:  kit_proto(\"name.proto\")
 See examples/11_protobuf."
-            idf.py proto
+            idf proto
             echo "Generated files:"
-            ls build/proto/*/*.pb.h build/proto/*/*.pb.c | sed "s|^|  $APP_DIR/|"
+            ls "$OUT"/proto/*/*.pb.h "$OUT"/proto/*/*.pb.c | sed "s|^|  $APP_DIR/|"
         else
             # Any file, by hand: the result lands next to it.
             for f in "$@"; do
@@ -421,12 +442,12 @@ for example:  ./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0
     erase-data)
         PORT="$(find_port)"
         check_port_free "$PORT"
-        [ -f build/partition_table/partition-table.bin ] || fail "Build first: ./run.sh $APP build"
+        [ -f "$OUT"/partition_table/partition-table.bin ] || fail "Build first: ./run.sh $APP build"
         printf 'Erase the stored files and settings (app_data partition) on %s? [y/N] ' "$PORT"
         read -r answer
         [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
         python "$IDF_PATH/components/partition_table/parttool.py" -p "$PORT" \
-            --partition-table-file build/partition_table/partition-table.bin \
+            --partition-table-file "$OUT"/partition_table/partition-table.bin \
             erase_partition --partition-name app_data
         ;;
 

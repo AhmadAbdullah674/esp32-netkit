@@ -4,8 +4,6 @@ A starter kit for network programs on the ESP32, in C, on ESP-IDF v6.0. One comm
 
 The goal: write the program, not the plumbing. Toolchain setup, Wi-Fi reconnects, certificate checks and flash storage are done, behind short C interfaces. The protocol code is kept small, because the board has 2 MB of flash for the program here and about 217 KB of free memory once Wi-Fi is up.
 
-**Who it is for:** people who know some C and want a board on the network without learning ESP-IDF first, and embedded developers who want a small, readable base to change.
-
 ## Quick start
 
 You need an ESP32 DevKit V1, a USB cable that carries data, and a computer with macOS or Linux.
@@ -117,7 +115,7 @@ Measured in December 2026 in the integration test firmware, with ESP-IDF v6.0 an
 
 ## Limits
 
-- **One board:** ESP32 DevKit V1 (ESP32-WROOM-32, 4 MB flash, no PSRAM).
+- **One tested board:** ESP32 DevKit V1 (ESP32-WROOM-32, 4 MB flash, no PSRAM). The ESP32-S3-DevKitC-1 builds but has not been tested. [docs/boards.md](docs/boards.md) shows how to add others.
 - **Computer:** developed and tested on macOS. The scripts also handle Linux, and Windows through WSL2, but have not been tested there.
 - **Secrets are stored unencrypted in flash:** anyone who holds the board can read the Wi-Fi password, keys and certificates.
 - **TLS 1.2 only**, and no client certificates.
@@ -129,9 +127,7 @@ Ideas for later are in [LATER.md](LATER.md).
 
 ## Status
 
-Early: interfaces may still change. Examples 01 to 08, their components and the video path (with test frames) have run on the board and pass their tests there.
-
-**HTTP/2, gRPC and protobuf on the board:** not yet run; the code builds for the ESP32, but its tests have passed on a computer only.
+Early: interfaces may still change. All examples, every component except the camera driver (not written yet), and the video path with test frames have run on an ESP32 DevKit V1. All three test projects pass there.
 
 ## Tests
 
@@ -148,6 +144,7 @@ Each command exits with 0 when everything passed. See [docs/testing.md](docs/tes
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md): how the parts fit together
+- [docs/boards.md](docs/boards.md): choosing a board, adding one, and where pins go
 - [docs/networking.md](docs/networking.md): what each network component does, and its limits
 - [docs/measurements.md](docs/measurements.md): speed, memory and flash
 - [docs/testing.md](docs/testing.md): the test projects and the servers behind them

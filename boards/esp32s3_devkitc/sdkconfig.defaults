@@ -1,0 +1,12 @@
+# ESP32-S3-DevKitC-1 with 8 MB flash (modules N8 and N8R8).
+# Applied to every app before the app's own sdkconfig.defaults.
+# Builds; not tested on hardware yet.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+# Partition table: boards/esp32s3_devkitc/partitions.csv (path filled in by tools/kit.cmake).
+CONFIG_PARTITION_TABLE_CUSTOM=y
+# 8 MB of PSRAM on N8R8 (octal interface). Without PSRAM (N8) the board starts all the same.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y

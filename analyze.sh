@@ -9,11 +9,16 @@
 #
 # <app> as in run.sh (02_tasks, app_tests, or a path). Run "./analyze.sh help".
 # Uses the normal build (build/). For the debug build: BUILD=build_debug ./analyze.sh ...
+# For another board: BOARD=<folder under boards/> ./analyze.sh ...  (docs/boards.md)
 
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-BUILD="${BUILD:-build}"
+BOARD="${BOARD:-devkit_v1}"
+# Same build folders as run.sh: build/ for the default board, build_<board>/ for others.
+NORMAL_BUILD=build
+[ "$BOARD" = "devkit_v1" ] || NORMAL_BUILD="build_$BOARD"
+BUILD="${BUILD:-$NORMAL_BUILD}"
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -44,7 +49,7 @@ Build
   flags FILE.c       the exact compiler command used for a source file
   components         components linked into this app
 
-Set BUILD=build_debug to inspect the debug build.
+Set BUILD=build_debug to inspect the debug build, BOARD=<name> for another board.
 USAGE
 }
 
@@ -72,8 +77,11 @@ fi
 cd "$APP_DIR"
 
 # Build first so the analysis always matches the current source.
-if [ "$BUILD" = "build" ]; then
-    BUILD_OUT="$(idf.py build 2>&1)" || { printf '%s\n' "$BUILD_OUT" | tail -30; fail "Build failed."; }
+if [ "$BUILD" = "$NORMAL_BUILD" ]; then
+    [ -f "$ROOT/boards/$BOARD/sdkconfig.defaults" ] || fail "No board named '$BOARD'. See docs/boards.md"
+    BUILD_ARGS=(-B "$BUILD" -D "BOARD=$BOARD")
+    [ "$BUILD" = "build" ] || BUILD_ARGS+=(-D "SDKCONFIG=$BUILD/sdkconfig")
+    BUILD_OUT="$(idf.py "${BUILD_ARGS[@]}" build 2>&1)" || { printf '%s\n' "$BUILD_OUT" | tail -30; fail "Build failed."; }
 else
     [ -d "$BUILD" ] || fail "No $BUILD/ here. Create it first (for build_debug: ./run.sh $APP debug)."
     BUILD_OUT=""
