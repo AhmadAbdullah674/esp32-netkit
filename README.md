@@ -77,7 +77,8 @@ Each has a README with the commands and the output to expect.
 | [09_http2](examples/09_http2) | HTTP/2 requests |
 | [10_grpc](examples/10_grpc) | a gRPC call |
 | [11_protobuf](examples/11_protobuf) | protobuf messages, no network |
-| [camera_streamer](camera_streamer) | a larger app: live H.264 video over HTTP, from a test pattern or from frames sent by a computer (there is no camera driver yet) |
+| [12_cpp](examples/12_cpp) | an app in C++: a small web server |
+| [camera_streamer](apps/camera_streamer) | a larger app: live H.264 video over HTTP, from a test pattern or from frames sent by a computer (there is no camera driver yet) |
 
 Examples 05, 06, 07, 09 and 10 talk to a test server on your computer; `run.sh` has a command to start each one.
 

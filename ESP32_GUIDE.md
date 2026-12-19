@@ -16,8 +16,8 @@ esp32-netkit/
 │                      #   net_time, net_tls, net_http, net_ws, net_http_server, net_http2, net_grpc,
 │                      #   video (frame_src, h264_ipcm, fmp4, video, stream_http),
 │                      #   and how to build the libraries nghttp2 and nanopb
-├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf
-├── camera_streamer/   # the video app: frames -> H.264 -> MP4 -> HTTP (see its README.md)
+├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp
+├── apps/              # larger apps. camera_streamer: frames -> H.264 -> MP4 -> HTTP (see its README.md)
 ├── boards/devkit_v1/  # flash size and partition table for this board
 ├── third_party/       # pinned external code fetched by setup.sh: littlefs, nghttp2, nanopb (git-ignored)
 ├── .tools/            # made by setup.sh: the chosen Python, and kit_env (Python packages for the
@@ -211,10 +211,10 @@ The monitor decodes crash backtraces (`Backtrace: 0x400d...`) into file:line aut
 Copy the example closest to what you need, for instance:
 
 ```bash
-mkdir examples/12_my_app
-cp -R examples/04_wifi/CMakeLists.txt examples/04_wifi/sdkconfig.defaults examples/04_wifi/main examples/12_my_app/
-# change the name in project(...) in examples/12_my_app/CMakeLists.txt
-./run.sh 12_my_app
+mkdir apps/my_app
+cp -R examples/04_wifi/CMakeLists.txt examples/04_wifi/sdkconfig.defaults examples/04_wifi/main apps/my_app/
+# change the name in project(...) in apps/my_app/CMakeLists.txt
+./run.sh my_app
 ```
 
 `main/CMakeLists.txt` lists the components the app uses. The app gets the board's settings and partition table through `tools/kit.cmake`, and Wi-Fi credentials from the board's storage.
@@ -488,7 +488,7 @@ The first name is the file on the computer (looked for where the command is type
 
 ### Video: `camera_streamer` without a camera
 
-`camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `camera_streamer/README.md`). The camera driver is not written yet, so the frames come from the board's own test pattern or from this computer:
+`apps/camera_streamer/` turns frames into a live `.mp4` stream (H.264 without compression, see `apps/camera_streamer/README.md`). The camera driver is not written yet, so the frames come from the board's own test pattern or from this computer:
 
 ```bash
 ./run.sh camera_streamer flash                 # needs Wi-Fi credentials on the board (wifi-set)

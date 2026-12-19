@@ -7,11 +7,11 @@ description: Create a new app or numbered example for the ESP32 on top of the ki
 
 Do not use `idf.py create-project`: the result misses the kit's components, board settings and partition table.
 
-1. **Choose the place.** An example is `examples/NN_<name>/` with the next free number. A larger app is a folder in the repo root, like `camera_streamer/`. Run `./run.sh list` to see what exists.
+1. **Choose the place.** An example is `examples/NN_<name>/` with the next free number. A larger app is `apps/<name>/`, like `apps/camera_streamer/`. Run `./run.sh list` to see what exists.
 
 2. **Create the files**, or copy them from the closest example without `build/` and `sdkconfig`. Each `CMakeLists.txt` and source file starts with the two SPDX lines the existing ones have.
 
-   `CMakeLists.txt` (the path to `kit.cmake` depends on the depth: `../../tools` for an example, `../tools` in the repo root):
+   `CMakeLists.txt` (`../../tools` is right for folders under `examples/` and `apps/`):
 
    ```cmake
    cmake_minimum_required(VERSION 3.22)

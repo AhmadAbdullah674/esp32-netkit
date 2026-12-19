@@ -7,7 +7,7 @@
 #   ./run.sh list
 #   ./run.sh <app> [command] [args]
 #
-# <app> is a folder name under examples/ (e.g. 02_tasks), "app_tests", or a path.
+# <app> is a folder name under examples/ or apps/ (e.g. 02_tasks), "app_tests", or a path.
 # Run "./run.sh help" for the commands.
 # Serial port: found automatically, or set ESPPORT=/dev/...
 
@@ -126,8 +126,8 @@ GDBHELP
 case "$1" in
     help|-h|--help) usage; exit 0 ;;
     list)
-        for d in "$ROOT"/examples/*/ "$ROOT"/camera_streamer/ "$ROOT"/app_tests/ "$ROOT"/app_tests/integration/ "$ROOT"/app_tests/internet/; do
-            [ -f "$d/CMakeLists.txt" ] && echo "${d#"$ROOT"/}" | sed -e 's|^examples/||' -e 's|/$||'
+        for d in "$ROOT"/examples/*/ "$ROOT"/apps/*/ "$ROOT"/app_tests/ "$ROOT"/app_tests/integration/ "$ROOT"/app_tests/internet/; do
+            [ -f "$d/CMakeLists.txt" ] && echo "${d#"$ROOT"/}" | sed -e 's|^examples/||' -e 's|^apps/||' -e 's|/$||'
         done
         exit 0 ;;
 esac
@@ -149,6 +149,7 @@ shift
 START_DIR="$(pwd)"
 
 if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
+elif [ -f "$ROOT/apps/$APP/CMakeLists.txt" ];     then APP_DIR="$ROOT/apps/$APP"
 elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
 elif [ -f "$APP/CMakeLists.txt" ];                then APP_DIR="$(cd "$APP" && pwd)"
 else fail "No app named '$APP'. Try: ./run.sh list"

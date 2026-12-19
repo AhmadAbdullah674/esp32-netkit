@@ -55,6 +55,7 @@ case "$1" in help|-h|--help) usage; exit 0 ;; esac
 APP="$1"; CMD="$2"; shift 2
 
 if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
+elif [ -f "$ROOT/apps/$APP/CMakeLists.txt" ];     then APP_DIR="$ROOT/apps/$APP"
 elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
 elif [ -f "$APP/CMakeLists.txt" ];                then APP_DIR="$(cd "$APP" && pwd)"
 else fail "No app named '$APP'. Try: ./run.sh list"

@@ -7,7 +7,7 @@ Tests run on the ESP32 only. There is no build of the kit for the computer. Prog
 | `app_tests/` | `./run.sh app_tests test` | the board; Wi-Fi credentials on it for the Wi-Fi tests, which are otherwise reported as ignored |
 | `app_tests/integration/` | `./run.sh integration` | the board on the same network as this computer |
 | `app_tests/internet/` | `./run.sh internet` | the board on a network with internet access |
-| `camera_streamer/` | `./run.sh camera_streamer video-check [SECONDS]` | the app on the board, and ffmpeg on this computer |
+| `apps/camera_streamer/` | `./run.sh camera_streamer video-check [SECONDS]` | the app on the board, and ffmpeg on this computer |
 
 All four exit with 0 when they pass. The test projects end with `N Tests 0 Failures ...` from Unity and then `APP_TESTS DONE: PASS`.
 

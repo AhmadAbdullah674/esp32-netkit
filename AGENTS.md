@@ -1,6 +1,6 @@
 # esp32-netkit: instructions for agents
 
-esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0 (FreeRTOS). `camera_streamer/` is the largest app built on it.
+esp32-netkit is a starter kit for networking apps on the ESP32: one setup command, then working components and examples for Wi-Fi, TCP/UDP, TLS, HTTP, WebSocket, HTTP/2, gRPC, protobuf and storage. It is pure C on ESP-IDF v6.0 (FreeRTOS). `apps/camera_streamer/` is the largest app built on it.
 
 The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flash, no PSRAM).
 
@@ -10,7 +10,7 @@ The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flas
 |---|---|
 | `components/<name>/` | shared components, each with one public header in `include/` |
 | `examples/NN_<name>/` | one small app per topic, each with a README that shows the expected output |
-| `camera_streamer/` | video app: frames, uncompressed H.264, fragmented MP4, HTTP |
+| `apps/<name>/` | larger apps; so far `camera_streamer`, a video app: frames, uncompressed H.264, fragmented MP4, HTTP |
 | `app_tests/` | on-device Unity tests; `integration/` needs this computer as the other end, `internet/` uses public sites |
 | `boards/<board>/` | flash size, configuration defaults and partition table of a board |
 | `tools/` | `kit.cmake` (included by every app), configuration overlays, test servers, Python helpers |
@@ -33,7 +33,7 @@ The only supported board so far is the ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB flas
 ./analyze.sh <app> <command>     # what is in the binary; never touches the board
 ```
 
-- `<app>` is a folder name under `examples/`, a path from the repo root (`app_tests`, `camera_streamer`), or any path.
+- `<app>` is a folder name under `examples/` or `apps/`, a path from the repo root (`app_tests`), or any path.
 - `run.sh` and `analyze.sh` activate the environment themselves and have a `help` command. The full reference is [ESP32_GUIDE.md](ESP32_GUIDE.md).
 - The serial port is found automatically; set `ESPPORT=/dev/...` if there are several. Only one program can hold it.
 - `./run.sh <app>` and `./run.sh <app> monitor` do not end by themselves. In a script or an agent session, use `build`, `flash`, `test`, `integration` or `internet`.
@@ -52,7 +52,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 
 ## Coding rules
 
-- Components and examples are C only. A user's own app may be C++, so keep the `extern "C"` guard in every public header and nothing in it that C++ does not accept.
+- Components and examples are C only, except `examples/12_cpp`, which shows an app in C++. A user's own app may be C++, so keep the `extern "C"` guard in every public header and nothing in it that C++ does not accept.
 - 4-space indentation, opening brace of a function on its own line. Follow the file you are in.
 - New source files, scripts and build files start with the two SPDX lines the others have (Apache-2.0). Code from another project keeps its own notice.
 - A public header starts with a comment that says what the component does and shows typical use. Every function has a short comment in plain words, including what it returns on failure.

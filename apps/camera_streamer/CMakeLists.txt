@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 # Repo components, board settings and configuration defaults.
-include(../tools/kit.cmake)
+include(../../tools/kit.cmake)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Build only main and what it depends on.

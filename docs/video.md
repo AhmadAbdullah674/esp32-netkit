@@ -1,6 +1,6 @@
 # Video: uncompressed H.264, MP4 and the camera
 
-How `camera_streamer/` makes a video stream on a chip without an encoder, and what is needed to connect a camera. To use the app, read [camera_streamer/README.md](../camera_streamer/README.md).
+How `apps/camera_streamer/` makes a video stream on a chip without an encoder, and what is needed to connect a camera. To use the app, read [apps/camera_streamer/README.md](../apps/camera_streamer/README.md).
 
 **Status:** the pipeline runs on the board with frames from a test pattern or from a computer. The camera driver is not written; `frame_src_camera()` returns NULL. The sections on the camera below are a plan and have not been tried on hardware.
 
