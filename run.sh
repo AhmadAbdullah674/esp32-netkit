@@ -146,6 +146,10 @@ elif [ "$1" = "integration" ] && [ $# -eq 2 ]; then
 elif [ "$1" = "internet" ] && [ $# -eq 1 ]; then
     # "./run.sh internet" = the tests against public web sites.
     set -- app_tests/internet internet
+elif [ "$1" = "integration" ]; then
+    fail "Use: ./run.sh integration [stress|espressif]. To build the tests only: ./run.sh app_tests/integration build"
+elif [ "$1" = "internet" ]; then
+    fail "Use: ./run.sh internet. To build the tests only: ./run.sh app_tests/internet build"
 fi
 
 APP="$1"
@@ -184,7 +188,7 @@ find_port() {
         found="$found $p"
         count=$((count + 1))
     done
-    [ "$count" -ge 1 ] || fail "No serial port found. Plug in the board, or set ESPPORT=/dev/..."
+    [ "$count" -ge 1 ] || fail "No serial port found. Plug in the board, or set ESPPORT=/dev/... (To build without a board: ./run.sh $APP build)"
     [ "$count" -eq 1 ] || fail "Several serial ports found:$found
 Choose one: ESPPORT=/dev/... ./run.sh $APP $CMD"
     echo "${found# }"
@@ -246,7 +250,8 @@ cd "$APP_DIR"
 use_build ""
 
 case "$CMD" in
-    build)      idf build ;;
+    build)      idf build
+                echo "To put it on the board: $([ "$BOARD" = devkit_v1 ] || echo "BOARD=$BOARD ")./run.sh $APP flash" ;;
     flash)      PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash ;;
     monitor)    PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" monitor ;;
     run)        PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash monitor ;;
@@ -255,6 +260,16 @@ case "$CMD" in
                 echo "Removed build output and sdkconfig in $APP_DIR (settings are rebuilt from the defaults)" ;;
 
     integration)
+        # "espressif": the same tests with Espressif's implementations behind the
+        # kit's calls (tools/sdkconfig.espressif), built into build_espressif/.
+        # "stress": with the settings for many TLS connections
+        # (tools/sdkconfig.many_tls), which the stress tests need.
+        case "${1:-}" in
+            '') ;;
+            espressif) use_build espressif -D KIT_ESPRESSIF=1 ;;
+            stress)    use_build stress -D KIT_MANY_TLS=1 ;;
+            *) fail "Unknown variant '$1'. Use: ./run.sh integration [stress|espressif]" ;;
+        esac
         PORT="$(find_port)"
         check_port_free "$PORT"
         idf -p "$PORT" flash
@@ -432,7 +447,7 @@ See examples/11_protobuf."
     proto-decode)
         need_kit_env
         [ $# -ge 3 ] || fail "Usage: ./run.sh $APP proto-decode FILE.proto MESSAGE HEX
-for example:  ./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801120769"
+for example:  ./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 080112076b69746368656e"
         PROTO="$(find_file "$1")"; shift
         "$KIT_PY" "$ROOT/tools/proto_decode.py" "$PROTO" "$@"
         ;;

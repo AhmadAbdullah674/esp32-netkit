@@ -18,7 +18,7 @@ cd esp32-netkit
 
 The Wi-Fi name and password are typed into the board's console and stored on the board, where every other app finds them. They are never in the source code.
 
-`./run.sh list` shows all apps, `./run.sh help` all commands (build, test, debug, sizes). `run.sh` finds the serial port by itself; to choose one, set `ESPPORT=/dev/...`.
+`./run.sh list` shows all apps, `./run.sh help` all commands (build, test, debug, sizes). `run.sh` finds the serial port by itself; to choose one, set `ESPPORT=/dev/...`. Without a board, `./run.sh <app> build` still builds any of them.
 
 ## What the code looks like
 
@@ -56,7 +56,33 @@ void app_main(void)
 }
 ```
 
-For `https://` the board also needs the root certificate behind the server's certificate, stored once with `./run.sh <app> put-file FILE.pem certs/root_ca.pem`. [06_https_get](examples/06_https_get) shows the whole procedure.
+For `https://` the board also needs the root certificate behind the server's certificate. For a public site, `tools/site_root.py` finds it, and `put-file` stores it on the board, once:
+
+```bash
+. ./env.sh
+python tools/site_root.py example.com --out root.pem
+./run.sh <app> put-file root.pem certs/root_ca.pem
+```
+
+[06_https_get](examples/06_https_get) shows the same with a test server on your computer.
+
+## Your own program
+
+Copy the example that is closest to it. For anything with Wi-Fi that is `04_wifi`, which also gives the main task enough stack:
+
+```bash
+mkdir apps/my_app
+cp -R examples/04_wifi/CMakeLists.txt examples/04_wifi/sdkconfig.defaults examples/04_wifi/main apps/my_app/
+# change the name in project(...) in apps/my_app/CMakeLists.txt
+./run.sh my_app
+```
+
+`apps/my_app/main/CMakeLists.txt` lists the components that the app uses. For the program above:
+
+```cmake
+idf_component_register(SRCS "main.c"
+                       PRIV_REQUIRES storage net_wifi net_provision net_socket net_time net_http)
+```
 
 ## Examples
 

@@ -84,6 +84,7 @@ With `idf.py` directly, give the same three things: `idf.py -B build_my_board -D
 ## What to expect from other chips
 
 - **The setup prompt needs a UART console.** On boards with two USB sockets, such as the ESP32-S3-DevKitC-1, use the one marked UART. `net_provision` does not support the chip's own USB port as a console yet.
+- **PSRAM is off in an app without network components,** such as `02_tasks`, also when the board's file switches it on. The kit builds only the components an app needs, and nothing there needs the PSRAM driver. The build says `unknown kconfig symbol 'SPIRAM_...'` and is fine otherwise. To use PSRAM in such an app, add `esp_psram` after `PRIV_REQUIRES` in its `main/CMakeLists.txt`.
 - **Wi-Fi is required** for the network components. The ESP32-H2 and ESP32-P4 have none of their own.
 - **RISC-V chips** (ESP32-C3, C6 and others) have not been tried. They have one core for apps, so use `OSAL_CORE_ANY`. The commands `stack` and `calls` of `analyze.sh` read Xtensa code only.
 - **The figures in [measurements.md](measurements.md)** are for the DevKit V1.

@@ -1,5 +1,6 @@
 # ESP-IDF framework clone (v6.0) - large, managed separately
 esp-idf/
+esp-idf-old/
 
 # Build output
 build/

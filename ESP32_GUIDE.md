@@ -257,15 +257,16 @@ ESP-IDF does **not** use a Linux/Zephyr-style device tree. Hardware and feature 
 |---|---|
 | Chip target | `idf.py set-target esp32` |
 | Build/SoC/driver/Wi-Fi/FreeRTOS options | `idf.py menuconfig` → saved to `sdkconfig` |
-| Defaults you commit to git | `sdkconfig.defaults` (generate with `idf.py save-defconfig`) |
+| Defaults you commit to git | `sdkconfig.defaults`, written by hand in kit apps (`idf.py save-defconfig` would also write the board's settings into it) |
 | Your own config options | `main/Kconfig.projbuild` (shows up in menuconfig) |
 | Pin assignment (GPIO, I2C, SPI, UART pins) | In C code via driver structs, e.g. `gpio_config_t`, `i2c_master_bus_config_t`, `spi_bus_config_t` — often exposed as Kconfig options |
 | Flash layout | Partition table: menuconfig → *Partition Table*, or a custom `partitions.csv` |
 
 Notes:
 - `sdkconfig` is regenerated from `sdkconfig.defaults` if you delete it. Commit `sdkconfig.defaults`; committing `sdkconfig` is optional.
-- This board has **4 MB** flash; the IDF default is 2 MB. Always put `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` in `sdkconfig.defaults`.
-- Custom partition table: set `CONFIG_PARTITION_TABLE_CUSTOM=y` and `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"`, then `idf.py partition-table` to print it.
+- In kit apps the folder of the board (`boards/<name>/`) sets the flash size and the partition table. Leave both out of the app's `sdkconfig.defaults`, or the app will not fit other boards.
+- In a plain ESP-IDF project for this board, put `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` in `sdkconfig.defaults`: the board has **4 MB** flash, and the IDF default is 2 MB.
+- Custom partition table in a plain ESP-IDF project: set `CONFIG_PARTITION_TABLE_CUSTOM=y` and `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"`, then `idf.py partition-table` to print it.
 
 Minimal `partitions.csv` (4 MB, OTA-capable):
 ```
@@ -357,16 +358,16 @@ python -m esptool --chip esp32 -p /dev/tty.usbserial-0001 -b 460800 \
 
 ## 8. Updating / switching ESP-IDF
 
-```bash
-cd ~/esp32-netkit/esp-idf
-git fetch --depth 1 origin tag v6.0.1        # example patch release
-git checkout v6.0.1
-git submodule update --init --recursive --depth 1
-./install.sh esp32
-```
-After switching versions, run `idf.py fullclean` in each project.
+The kit's version is the line `IDF_VERSION=...` in `setup.sh`. To try another one, change that line, then:
 
-Remove all installed tools (if needed): `rm -rf ~/.espressif`, then rerun `./install.sh esp32`.
+```bash
+cd ~/esp32-netkit
+mv esp-idf esp-idf-old        # keep it until the new one works
+./setup.sh
+./run.sh <app> clean          # for each app, before its next build
+```
+
+To remove all installed tools: `rm -rf ~/.espressif` (other ESP-IDF projects use that folder too). `./setup.sh` installs them again.
 
 ---
 
@@ -564,7 +565,7 @@ Inside `app_data` (through the `storage` component):
 | `kv/wifi.ssid`, `kv/wifi.pass` | Wi-Fi credentials | up to 32 and 63 bytes |
 | `kv/wifi.mac`, `kv/wifi.mac.private` | MAC address mode, and the generated private address | under 20 bytes |
 | `certs/root_ca.pem` | server root certificate | 1 to 2 KB |
-| `certs/client.pem`, `certs/client.key` | client certificate and key, if the server needs them | 1 to 3 KB each |
+| `certs/client.pem`, `certs/client.key` | client certificate and key (names reserved; nothing uses them yet) | 1 to 3 KB each |
 
 Each file takes at least one 4 KB flash block, so a dozen small files use about 50 KB of the 1.9 MB.
 

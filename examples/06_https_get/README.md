@@ -71,4 +71,4 @@ A status such as 404 is not a failure: the call succeeds and `resp.status` holds
 - Stop the test server: the requests fail with `connection refused`, and work again when it is back.
 - Ask for other pages of the test server (the list is at the top of `tools/test_server.py`): `/status?code=404`, `/chunked`, `/slow`.
 - Send something: `http_post(url, "text/plain", "hi", 2, body, sizeof(body), &resp)` to `/echo` returns the same bytes.
-- Talk to a server on the internet: put its root certificate on the board with `put-file <file>.pem certs/root_ca.pem` and change the addresses in `app_main()`.
+- Talk to a server on the internet: `python tools/site_root.py HOST --out root.pem` (after `. ./env.sh`) finds its root certificate, `./run.sh 06_https_get put-file root.pem certs/root_ca.pem` puts it on the board. Then change the addresses in `app_main()`.

@@ -412,7 +412,7 @@ def main() -> int:
         start(args.port, args.certs, args.quiet)
     except OSError as e:
         print(f'ERROR: cannot start on ports {args.port} and {args.port + 1}: {e}\n'
-              '  (no certificate? run: ./run.sh <app> certs)', file=sys.stderr)
+              '  (no certificate? start it with ./run.sh <app> h2-server, which makes one)', file=sys.stderr)
         return 1
     host = echo_server.local_ip()
     print(f'HTTP/2 test server: https://{host}:{args.port}  http://{host}:{args.port + 1}. '

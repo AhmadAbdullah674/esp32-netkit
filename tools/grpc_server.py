@@ -150,7 +150,7 @@ def main() -> int:
         server = start(args.port, args.certs, args.quiet)
     except (OSError, RuntimeError) as e:
         print(f'ERROR: cannot start on ports {args.port} and {args.port + 1}: {e}\n'
-              '  (no certificate? run: ./run.sh <app> certs)', file=sys.stderr)
+              '  (no certificate? start it with ./run.sh <app> grpc-server, which makes one)', file=sys.stderr)
         return 1
     host = echo_server.local_ip()
     print(f'gRPC test server: https://{host}:{args.port} (TLS)  http://{host}:{args.port + 1} (no TLS). '

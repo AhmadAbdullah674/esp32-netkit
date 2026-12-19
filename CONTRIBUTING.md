@@ -27,7 +27,12 @@ Wi-Fi credentials: `./run.sh 04_wifi` asks for them once and stores them on the 
 
 ## Add an example
 
-1. Copy a small one such as `examples/02_tasks` to `examples/NN_<name>` and change the name in `project(...)` in its `CMakeLists.txt`.
+1. Copy the files of the closest one, without its build folder, and change the name in `project(...)` in its `CMakeLists.txt`. For anything with Wi-Fi start from `04_wifi`, whose `sdkconfig.defaults` gives the main task enough stack:
+
+   ```bash
+   mkdir examples/NN_name
+   cp -R examples/04_wifi/CMakeLists.txt examples/04_wifi/sdkconfig.defaults examples/04_wifi/main examples/NN_name/
+   ```
 2. List the components it uses after `PRIV_REQUIRES` in `main/CMakeLists.txt`.
 3. Keep it short (about 100 lines of code) and write a README with the commands and the output, copied from a real board.
 4. Add a line to the table in the main [README](README.md).

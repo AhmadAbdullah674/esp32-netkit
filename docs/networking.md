@@ -20,8 +20,10 @@ Apps that call `net_provision_serial(3000)` offer a prompt on the serial line at
 ## TCP and UDP (`net_socket`)
 
 - Every call has a timeout. IPv4 only.
+- Buffer sizes such as `HTTP_BUFFER_SIZE`, `WS_TX_BUFFER` and `WS_H2_RX_BUFFER` are in the headers of the components. A `#define` in an app does not reach them. To change one for an app, add this line to its `CMakeLists.txt`, before `project(...)`: `idf_build_set_property(COMPILE_DEFINITIONS "WS_H2_RX_BUFFER=8192" APPEND)`.
 - `TCP_NODELAY` is set on every TCP connection. The protocols write a header and then a body, and Nagle's algorithm would hold the second write back for up to 200 ms. In return, each small write is its own packet, so write in pieces of sensible size.
 - A closed TCP connection keeps about 100 bytes for twice `CONFIG_LWIP_TCP_MSL` (2 minutes by default) before it is freed.
+- **Read often when many small messages can arrive.** lwIP keeps at most 6 unread packets for each TCP socket, however small they are (`CONFIG_LWIP_TCP_RECVMBOX_SIZE`). It drops further ones, and the sender sends them again after a pause. Nothing is lost, but the data comes late: in a test on the board with 512-byte packets, both ends on loopback, such pauses lasted up to 3.5 s. With 32 in place of 6 there were none. An app can set that in its `sdkconfig.defaults`. Each place costs 4 bytes for each socket, and each unread packet holds one of the Wi-Fi driver's receive buffers, of which there are 32 by default for all connections together. `net_ws_h2` is hardly affected, because a task of its own receives all the time.
 
 ## TLS (`net_tls`)
 

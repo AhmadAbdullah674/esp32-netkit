@@ -59,6 +59,11 @@ case "$1" in help|-h|--help) usage; exit 0 ;; esac
 
 APP="$1"; CMD="$2"; shift 2
 
+case "$CMD" in
+    size|size-detail|symbols|sections|size-save|size-diff|asm|asm-file|where|stack|calls|strings|config|flags|components) ;;
+    *) usage >&2; fail "Unknown command '$CMD'" ;;
+esac
+
 if   [ -f "$ROOT/examples/$APP/CMakeLists.txt" ]; then APP_DIR="$ROOT/examples/$APP"
 elif [ -f "$ROOT/apps/$APP/CMakeLists.txt" ];     then APP_DIR="$ROOT/apps/$APP"
 elif [ -f "$ROOT/$APP/CMakeLists.txt" ];          then APP_DIR="$ROOT/$APP"
@@ -97,6 +102,12 @@ PREFIX="$(grep -o 'CONFIG_SDK_TOOLPREFIX="[^"]*"' "$BUILD/config/sdkconfig.h" 2>
 NM="${PREFIX}nm"; OBJDUMP="${PREFIX}objdump"; READELF="${PREFIX}readelf"
 
 SNAP_DIR="$APP_DIR/.size_snapshots"
+
+# Passes text on, or only the lines that match the pattern, if one is given.
+filter() {
+    [ $# -ge 1 ] || { cat; return; }
+    grep -i -- "$1" || fail "Nothing matches '$1'."
+}
 
 # Object file built from a given source file name.
 find_obj() {
@@ -181,19 +192,21 @@ case "$CMD" in
         ;;
     calls)
         [ $# -ge 1 ] || fail "Give a function name, e.g.: ./analyze.sh $APP calls app_main"
-        "$OBJDUMP" -d -C --no-show-raw-insn --disassemble="$1" "$ELF" \
+        OUT="$("$OBJDUMP" -d -C --no-show-raw-insn --disassemble="$1" "$ELF" | sed -n '/^[0-9a-f]* <.*>:$/,$p')"
+        [ -n "$OUT" ] || fail "No function '$1' in the binary. It may be inlined or unused; search with: ./analyze.sh $APP symbols 20 $1"
+        printf '%s\n' "$OUT" \
             | awk '/[ \t]call(x)?[0-9]+[ \t]/ { if (match($0, /<[^>]+>/)) print substr($0, RSTART + 1, RLENGTH - 2); else print "(indirect call through a register)" }' \
             | sort | uniq -c | sort -rn
         ;;
     strings)
         "$OBJDUMP" -s -j .flash.rodata "$ELF" >/dev/null 2>&1 || fail "No .flash.rodata section in $ELF"
         "${PREFIX}objcopy" -O binary -j .flash.rodata "$ELF" "$BUILD/rodata.bin"
-        strings -n 6 "$BUILD/rodata.bin" | { if [ $# -ge 1 ]; then grep -i -- "$1"; else cat; fi; }
+        strings -n 6 "$BUILD/rodata.bin" | filter "$@"
         ;;
 
     config)
         grep '^CONFIG_' "$BUILD/../$( [ "$BUILD" = build ] && echo sdkconfig || echo "$BUILD/sdkconfig" )" 2>/dev/null \
-            | { if [ $# -ge 1 ]; then grep -i -- "$1"; else cat; fi; }
+            | filter "$@"
         ;;
     flags)
         [ $# -ge 1 ] || fail "Give a source file, e.g.: ./analyze.sh $APP flags main.c"
@@ -217,5 +230,4 @@ for name in sorted(d.get('build_components', [])):
 PY
         ;;
 
-    *) usage; fail "Unknown command '$CMD'" ;;
 esac
