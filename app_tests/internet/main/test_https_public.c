@@ -56,6 +56,9 @@ static void fetch(const char *url, fetched_t *got)
     if (head != NULL) {
         fwrite(head, 1, head_len, stdout);
     }
+    /* head points into the client and is gone once the client is closed. */
+    bool head_complete = head != NULL && head_len > 16 && memcmp(head, "HTTP/1.", 7) == 0 &&
+                         memcmp(head + head_len - 4, "\r\n\r\n", 4) == 0;
 
     got->body_bytes = 0;
     while ((n = http_client_read(c, piece, sizeof(piece))) > 0) {
@@ -73,10 +76,7 @@ static void fetch(const char *url, fetched_t *got)
     printf("time:    %u ms to connect (name lookup, TCP, TLS), %u ms in all\n",
            (unsigned)connect_ms, (unsigned)total_ms);
 
-    TEST_ASSERT_NOT_NULL(head);
-    TEST_ASSERT_GREATER_THAN(16, head_len);
-    TEST_ASSERT_EQUAL_MEMORY("HTTP/1.", head, 7);
-    TEST_ASSERT_EQUAL_MEMORY("\r\n\r\n", head + head_len - 4, 4);
+    TEST_ASSERT_TRUE_MESSAGE(head_complete, "the headers are not complete");
 }
 
 TEST_CASE("internet: https get to google.com shows the reply headers", "[internet]")
