@@ -139,7 +139,7 @@ Flash used by the HTTP client, WebSocket, HTTP server and TLS layer:
 | this kit: `net_http`, `net_ws`, `net_http_server`, `net_tls` | 12.9 KB |
 | Espressif's `esp_http_client`, `esp_http_server`, `http_parser`, `esp-tls`, `tcp_transport` | 44.9 KB |
 
-Measured in December 2026 in the integration test firmware, with ESP-IDF v6.0 and the kit's default compiler settings. mbedTLS (about 162 KB) is needed by both and not counted. Espressif's components do more: redirects, authentication schemes and uploads of unknown length, for example. `./run.sh integration espressif` builds and runs the same tests with Espressif's code behind the kit's calls. More figures: [docs/measurements.md](docs/measurements.md).
+Measured on 17 December 2026 in the integration test firmware, with ESP-IDF v6.0 and the kit's default compiler settings. The comparison has not been repeated with v6.0.3, with which the kit's four components take 14.2 KB. mbedTLS (about 154 KB with v6.0.3) is needed by both and not counted. Espressif's components do more: redirects, authentication schemes and uploads of unknown length, for example. `./run.sh integration espressif` builds and runs the same tests with Espressif's code behind the kit's calls. More figures: [docs/measurements.md](docs/measurements.md).
 
 ## Limits
 
@@ -147,7 +147,7 @@ Measured in December 2026 in the integration test firmware, with ESP-IDF v6.0 an
 - **Computer:** developed and tested on macOS. The scripts also handle Linux, and Windows through WSL2, but have not been tested there.
 - **Secrets are stored unencrypted in flash:** anyone who holds the board can read the Wi-Fi password, keys and certificates.
 - **TLS 1.2 only**, and no client certificates.
-- **Memory limits the number of TLS connections:** an open one takes about 25 KB of heap, or about 3 KB with the setting in `tools/sdkconfig.many_tls`. Six busy ones have been tested with that setting; without it they run out of memory.
+- **Memory limits the number of TLS connections:** an open one takes about 25 KB of heap, or about 3 KB with the setting in `tools/sdkconfig.many_tls`. Six busy ones have been tested with that setting; without it they run out of memory. The setting is for the kit's own TLS code only: a build with it stops if other code opens TLS connections ([docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers)).
 - **No over-the-air updates**, and one app on the board at a time.
 - 2.4 GHz Wi-Fi with a WPA2 or WPA3 password; open networks are refused.
 - gRPC has no streaming calls; the HTTP clients do not follow redirects.
@@ -156,7 +156,7 @@ Ideas for later are in [LATER.md](LATER.md).
 
 ## Status
 
-Early: interfaces may still change. All examples, every component except the camera driver (not written yet), and the video path with test frames have run on an ESP32 DevKit V1. All three test projects pass there.
+Early: interfaces may still change. All examples, every component except the camera driver (not written yet), and the video path with test frames have run on an ESP32 DevKit V1. All three test projects pass there; the last run was on 19 December 2026 with ESP-IDF v6.0.3 ([docs/testing.md](docs/testing.md#status-on-the-board)).
 
 ## Tests
 
@@ -164,12 +164,14 @@ The tests run on the ESP32; there is no build for the computer.
 
 | Command | Tests | Needs |
 |---|---|---|
-| `./run.sh app_tests test` | 81; client and server are both on the board | the board (without stored Wi-Fi credentials, the Wi-Fi tests are skipped) |
-| `./run.sh integration` | 62, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
-| `./run.sh integration stress` | the same and 2 stress tests: 3 HTTPS and 3 WSS connections at once | the same |
+| `./run.sh app_tests test` | 84; client and server are both on the board | the board (without stored Wi-Fi credentials, the Wi-Fi tests are skipped) |
+| `./run.sh integration` | 69, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
+| `./run.sh integration stress` | 71: the same and 2 stress tests, 3 HTTPS and 3 WSS connections at once | the same |
 | `./run.sh internet` | 2, HTTPS requests to public web sites | internet access |
 
 Each command exits with 0 when everything passed. See [docs/testing.md](docs/testing.md).
+
+One test needs no board: `./run.sh integration tls-check` tests a check in the build, which stops a build with the setting in `tools/sdkconfig.many_tls` when code other than the kit's opens TLS connections.
 
 ## Documentation
 

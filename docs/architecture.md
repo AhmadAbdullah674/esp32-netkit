@@ -67,6 +67,7 @@ This data is not encrypted at present. Anyone who holds the board can read it ou
 ## Build system
 
 - Each app includes `tools/kit.cmake` before ESP-IDF's `project.cmake`. It adds `components/` and LittleFS from `third_party/`, and stacks the configuration defaults: `tools/sdkconfig.kit` (all apps), `boards/<BOARD>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then one more file for special builds: `tools/sdkconfig.debug` (debug builds), `tools/sdkconfig.many_tls` (`./run.sh integration stress`) or `tools/sdkconfig.espressif` (the comparison builds).
+- With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, `tools/kit.cmake` also adds a step right after linking (`tools/kit_tls_check.cmake`): `tools/tls_users.py` reads the app's map file, and the build stops, without firmware, if code other than `net_tls` opens TLS sessions. The step is set up there and not in a component, so that it also applies to an app that does not use `net_tls`. Without the option nothing is added. See [networking.md](networking.md#the-build-check-for-dynamic-tls-buffers).
 - Apps use ESP-IDF's `MINIMAL_BUILD`, so only `main` and what it requires is built. For that reason a debug build needs the app to require `diag` or `esp_gdbstub`.
 - `littlefs` is an ESP-IDF component as it comes and is listed in `KIT_THIRD_PARTY`. `nghttp2` and `nanopb` are plain C libraries: `components/nghttp2/CMakeLists.txt` and `components/nanopb/CMakeLists.txt` say how to build them, and look for the sources only when an app requires them. Apps without HTTP/2 or protobuf build without them. Only `littlefs` is cloned with its submodules.
 - nghttp2 is built with `-Os` and without assertion texts, whatever the app's settings are. It is not patched.
@@ -96,6 +97,8 @@ Three Kconfig switches put Espressif's code behind the same calls. They are inde
 | `NET_HTTP_SERVER_IMPL_ESPRESSIF` | `esp_http_server`, `esp_https_server`, one task for each request through `httpd_req_async_handler_begin` | `components/net_http_server/net_http_server_esp.c` |
 
 `./run.sh integration espressif` switches all three on, builds into `build_espressif/` and runs the same live tests. Differences in behaviour are listed in the Kconfig help of each component.
+
+The variants open TLS connections through Espressif's esp-tls and not through `net_tls`. They can therefore not be combined with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`: such a build is stopped ([networking.md](networking.md#the-build-check-for-dynamic-tls-buffers)).
 
 **The variants are a reference, not a product.** Failures that appear only there are not worked on. The comparison is used to find what Espressif's code handles and the kit's code does not. Three faults in the kit's code were found and fixed that way:
 

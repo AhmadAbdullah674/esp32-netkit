@@ -78,7 +78,7 @@ The test certificate is made out to the name `esp32.test`. `--resolve` tells `cu
 - `ROUTES` lists what the server answers: a method, a path and the function to call. Anything else gets 404, or 405 when the path exists for another method.
 - Each connection is served by a task of its own, up to 4 at a time (`max_connections`). A handler may therefore run for as long as its connection lives, as the WebSocket handler does, without holding up the other clients.
 - A plain connection costs a 4 KB stack and about 1.4 KB of memory while it is open; an HTTPS connection a 6 KB stack and about 28 KB more. The handshake of an HTTPS connection takes the board about a second.
-- `least stack a connection had left` is the smallest amount of stack any connection task had free so far. If a handler of yours brings it near zero, raise `stack_bytes` in the configuration.
+- `least stack a connection had left` is the smallest amount of stack any connection task had free so far; it is 0 as long as there has been no connection. If a handler of yours brings it near zero, raise `stack_bytes` in the configuration.
 
 ## Things to try
 

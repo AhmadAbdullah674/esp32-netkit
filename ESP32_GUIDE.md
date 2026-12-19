@@ -111,7 +111,7 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Binary size and RAM use, room left in the app partition | `./run.sh 02_tasks size` |
 | Size per component and per source file | `./run.sh 02_tasks size-detail` |
 | Debug build with GDB over the serial cable | `./run.sh 02_tasks debug` |
-| Attach GDB to a board already running a debug build | `./run.sh 02_tasks gdb` |
+| Stop a board that runs a debug build and attach GDB to it (reset the board afterwards) | `./run.sh 02_tasks gdb` |
 | GDB command cheat sheet | `./run.sh 02_tasks tasks-help` |
 | Decode crash addresses to file:line | `./run.sh 02_tasks decode 0x400d1234 0x400d5678` |
 | Run the on-device tests, exit code 0 = pass | `./run.sh app_tests test` |
@@ -128,6 +128,7 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 | Show what encoded protobuf bytes contain | `./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0801...` |
 | Run the integration tests (board against this computer) | `./run.sh integration` |
 | The same with the stress tests (3 HTTPS and 3 WSS connections at once) | `./run.sh integration stress` |
+| Test the build check for dynamic TLS buffers (needs no board) | `./run.sh integration tls-check` |
 | Run the tests against public web sites | `./run.sh internet` |
 | Edit configuration | `./run.sh 02_tasks menuconfig` |
 | Delete build output | `./run.sh 02_tasks clean` |
@@ -421,11 +422,14 @@ HTTP/2 and gRPC have 23 tests there as well (`test_net_http2_live.c`, `test_net_
 
 `./run.sh integration stress` builds the same tests with the settings in `tools/sdkconfig.many_tls` and also runs the stress tests: three HTTPS and three WSS connections at the same time, all sending and receiving for 20 seconds. In the normal run these two are reported as ignored, because with the default settings six TLS connections leave too little memory for their traffic.
 
+With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, the line in `tools/sdkconfig.many_tls`, only the kit's `net_tls` may open TLS sessions. A build of any app with that option stops with `ERROR: TLS check failed ...` if other code does, for example Espressif's `esp_http_client`, and leaves no firmware. [docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers) says why and what to do then. `./run.sh integration tls-check` tests this check. It needs no board: it builds a combination that must be refused, into `app_tests/integration/build_tls_check/`, and exits with 0 if the build was stopped for that reason.
+
 The test servers can also be run by hand, for trying things from the board or with `curl`:
 
 ```bash
 . ./env.sh
-python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785, cut-up traffic on 7790 and 7791
+python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785,
+                                     # unusual TLS traffic on 7790-7795 (docs/testing.md has the list)
 python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
 ./run.sh app_tests test-server       # the same test server through run.sh
 ./run.sh app_tests certs             # make the test certificates if they are missing
@@ -471,7 +475,7 @@ The calls in `net_http.h`, `net_ws.h` and `net_http_server.h` run on this repo's
 ./run.sh integration espressif       # the integration tests with all three on Espressif's code
 ```
 
-After editing `sdkconfig.defaults`, run `./run.sh <app> clean` once. What behaves differently is listed in the help text of each menu entry. The hand-written code is the one this repo maintains and tests fully: it is smaller (about 80 KB less flash with all three) and was faster in our measurements; the Espressif variants are there for comparison and have known failing tests (see `LATER.md`).
+After editing `sdkconfig.defaults`, run `./run.sh <app> clean` once. Espressif's code opens TLS connections through esp-tls, so these switches cannot be combined with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`: the build stops (see "Integration tests" above). What behaves differently is listed in the help text of each menu entry. The hand-written code is the one this repo maintains and tests fully: it is smaller (about 80 KB less flash with all three) and was faster in our measurements, which were made with ESP-IDF v6.0; the Espressif variants are there for comparison and have known failing tests (see `LATER.md`).
 
 ### Test certificates
 
@@ -613,7 +617,7 @@ demo.Reading.history    max_count:8
 | Generate from any `.proto` file, result next to it | `./run.sh <app> proto path/to/file.proto` |
 | Show the content of encoded bytes (hex from the board) | `./run.sh <app> proto-decode FILE.proto package.Message HEX` |
 
-nanopb is 8 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the error texts and the 64-bit field types can be left out (6.7 KB with both). `app_tests` has four tests for protobuf (`test_nanopb.c`); they need no computer.
+nanopb is 8 KB of flash. Under "Kit: protobuf (nanopb)" in `menuconfig` the error texts and the 64-bit field types can be left out (6.7 KB with both, measured with ESP-IDF v6.0). `app_tests` has four tests for protobuf (`test_nanopb.c`); they need no computer.
 
 ### HTTP/2
 
@@ -642,7 +646,7 @@ Both use the test certificates in `certs/` and need `.tools/kit_env`. What they 
 
 ### What it costs
 
-Flash, measured in the builds of the examples (December 2026):
+Flash, measured in the builds of the examples (19 December 2026, ESP-IDF v6.0.3):
 
 | Part | Flash |
 |---|---|
@@ -650,9 +654,9 @@ Flash, measured in the builds of the examples (December 2026):
 | `net_http2` | 4.1 KB |
 | nanopb | 8.0 KB |
 | `net_grpc` | 1.9 KB |
-| `09_http2`, whole app | 978 KB |
-| `10_grpc`, whole app | 988 KB |
+| `09_http2`, whole app | 974 KB |
+| `10_grpc`, whole app | 983 KB |
 | `11_protobuf`, whole app (no Wi-Fi) | 186 KB |
 
-RAM: an open HTTP/2 connection takes about 28 KB of heap, 16 KB of it a send buffer inside nghttp2, and about 50 KB with TLS (measured on the board). More figures are in [docs/measurements.md](docs/measurements.md).
+RAM: an open HTTP/2 connection takes 27 to 28 KB of heap, 16 KB of it a send buffer inside nghttp2, and 48 to 51 KB with TLS (measured on the board). More figures are in [docs/measurements.md](docs/measurements.md).
 

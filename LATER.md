@@ -29,7 +29,7 @@ Several apps on one board, with a choice of which one boots.
 - Build a LittleFS image from a `data/` folder at build time and flash it with the app (`littlefs_create_partition_image` from the LittleFS component), e.g. to ship a root CA. Needs a host tool to build the image.
 
 ### Wi-Fi extras
-- WPA2/WPA3-Enterprise (company networks with a login server and certificates).
+- WPA2/WPA3-Enterprise (company networks with a login server and certificates). Its TLS runs inside the Wi-Fi code and not through `net_tls`, so it cannot be combined with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`: the build check stops such a build ([docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers)).
 - Tune the Wi-Fi buffer counts (starting points in [docs/networking.md](docs/networking.md#getting-more-memory-or-speed)) and measure the heap gained.
 - Measure what WPA3 support costs in flash; switch it off if space gets tight.
 
@@ -46,21 +46,24 @@ Known failures of the Espressif variants (`./run.sh integration espressif`), not
 - `esp_http_server` does not answer `Expect: 100-continue`; a client that waits for it gets 408.
 - One connection dropped with 6 clients at once on the Espressif server.
 - `wss://` through `esp_transport_ws`: certificate length corrected in `net_ws_esp.c`, not run on the board since.
+- The Kconfig help of `NET_WS_IMPL_ESPRESSIF` lists the differences as they were read in ESP-IDF v6.0. v6.0.3 changed `esp_transport_ws`: it now refuses frames with reserved bits, and reports data that came with the handshake reply. The help text still says otherwise, and neither change has been checked on the board.
 
 Tests:
 
 - Internet tests: a test that a site signed by another root is refused (the refusal is tested against the computer's bad certificates in the integration tests, not against a public site).
-- Twice the computer lost a stretch of serial output during a run (once 64 bytes of 0xFF in place of text, once several seconds of lines including `SERVER TEST READY`, which made the server test time out). The heap check on the board passes. Cause not found; a rerun passes. Worth trying a lower rate than the flashing speed, another cable, or reading the result over the network.
+- The computer loses stretches of the board's serial output during a run: 64 bytes of 0xFF in place of text, once or twice in each of the seven integration runs of 19 December 2026, and once several seconds of lines including `SERVER TEST READY`, which made the server test time out. The heap check on the board passes. Cause not found; a rerun passes. Worth trying a lower rate than the flashing speed, another cable, or reading the result over the network.
 
 Other work:
 
 - Setup prompt: a command to remove a setting or a file (today a value can only be replaced), and files larger than 16 KB for `put` (it holds the whole file in memory until the CRC is checked).
 - `08_http_server`: the page was checked with a script, not yet in a browser on a phone; a browser does not trust the test root, so `https://` shows a warning there.
-- Trim the mbedTLS configuration (about 162 KB of flash now): only the cipher suites and curves in use, no TLS server unless the app serves HTTPS. Report the sizes before and after.
-- A TLS handshake takes about 2 s (ECDHE-ECDSA P-256 in software). Try session resumption for reconnects, and measure RSA with the hardware accelerator.
+- Trim the mbedTLS configuration (about 154 KB of flash now): only the cipher suites and curves in use, no TLS server unless the app serves HTTPS. Report the sizes before and after.
+- A TLS handshake takes 1.4 to 1.7 s (ECDHE-ECDSA P-256 in software). Try session resumption for reconnects, and measure RSA with the hardware accelerator.
 - TLS 1.3, client certificates (mutual TLS) from `certs/client.pem` and `certs/client.key`. The names are defined in `storage.h`, and nothing uses them yet.
 - Move to ESP-IDF v6.2 once it is released (`IDF_VERSION` in `setup.sh`; so far there is only v6.2-beta1). It corrects the receive side of the problem with `CONFIG_MBEDTLS_DYNAMIC_BUFFER` that the next item describes. Then look again at `components/net_tls/net_tls_dynamic.c`, which says what the kit does itself meanwhile and when each part can go. As with every change of version: run all tests and measure again.
 - `CONFIG_MBEDTLS_DYNAMIC_BUFFER` as the default for every app. It saves about 20 KB for each open TLS connection and passes all integration tests (`./run.sh integration stress`). Two things speak against it. ESP-IDF up to v6.1.1 has a security hole there that only `net_tls` closes (`components/net_tls/net_tls_dynamic.c`), so wait for a release with the correction (v6.2-beta1 has most of it). And a record can arrive when no block of its size is free. A pool of one or two 16 KB blocks reserved at boot (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`) should settle that.
+- `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` in a build with heap poisoning (`tools/sdkconfig.debug`). With the cipher suites that `net_tls` offers then (GCM), the alert that mbedTLS sends after a damaged record is 2 bytes longer than the send buffer ESP-IDF keeps between records. The heap's rounding takes the 2 bytes, but with heap poisoning the program would stop there. This goes away when ESP-IDF corrects the size of that buffer; see `components/net_tls/net_tls_dynamic.c`.
+- `TLS receive failed (-0x7180)` could say in plain words that a record arrived damaged.
 - Smaller TLS buffers when the server supports it (maximum fragment length; see [docs/networking.md](docs/networking.md#getting-more-memory-or-speed)).
 - WebSocket: send from one task while another receives (needs a lock around sending and an answer to whether mbedTLS allows it); answer pings that arrive in the middle of a streamed send.
 - HTTP server: request bodies sent with chunked encoding (now answered with 411); a limit on how long one client may hold a connection; passwords or client certificates.
@@ -96,10 +99,11 @@ Left out so far, to stay small:
 - HTTP requests on the same connection as the WebSockets. `net_http2` opens its own, so an app with both needs two TLS sessions.
 - nghttp2 is large for this job: 16 KB of its heap is the fixed send buffer, and 63 KB of flash are mostly things the component does not use. It needs eight kinds of frames and one reply header (`:status`). A small writer and reader for just those should save about 16 KB of heap and most of that flash (an estimate).
 - Reopening the connection and its WebSockets after a loss, and pings on an idle connection.
+- The connection's lock goes to the tasks in the order in which they asked for it, but lends no priority as a mutex does. A task that holds it and is kept from running by busier tasks of higher priority holds up every task that waits for it ([docs/websocket-sharing.md](docs/websocket-sharing.md#what-keeps-the-websockets-apart)). A lock that keeps the order and lends priority too would need task priorities in `osal`.
 - The board's server (`net_http_server`) speaks HTTP/1.1 only, so two boards cannot share a connection this way.
 
 ### Network tuning
-- Raise TCP upload speed above the 3 to 3.5 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts. Re-measure with `./run.sh integration`.
+- Raise TCP upload speed above the 1.8 to 3.4 Mbit/s measured with default settings: `TCP_SND_BUF`, `TCP_WND`, Wi-Fi TX buffer counts. Re-measure with `./run.sh integration`.
 - Find the cause of the one-off 5 s stall in the live TCP echo test.
 - IPv6.
 

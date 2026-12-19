@@ -5,7 +5,7 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
 
 # Test on the board
 
-1. **Look for a board:** `ls /dev/tty.usbserial-* /dev/tty.SLAB_USBtoUART* /dev/tty.usbmodem* /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`. With several ports, put `ESPPORT=/dev/...` in front of each command. If there is none, run `./run.sh app_tests build` and `./run.sh app_tests/integration build`, and report that the tests were built and not run.
+1. **Look for a board:** `ls /dev/tty.usbserial-* /dev/tty.SLAB_USBtoUART* /dev/tty.usbmodem* /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`. With several ports, put `ESPPORT=/dev/...` in front of each command. If there is none, run `./run.sh app_tests build` and `./run.sh app_tests/integration build`, and report that the tests were built and not run. `./run.sh integration tls-check` needs no board and can run in any case.
 
 2. **Choose the project:**
 
@@ -14,14 +14,15 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    | any component | `./run.sh app_tests test` |
    | a network component, or `net_wifi` | also `./run.sh integration` |
    | `net_tls`, `net_ws_h2`, or the memory a connection takes | also `./run.sh integration stress` |
+   | `tools/kit.cmake`, `tools/kit_tls_check.cmake`, `tools/tls_users.py`, `net_tls`, or a `*_esp.c` variant | also `./run.sh integration tls-check` (no board; it flashes nothing) |
    | TLS certificate checks, DNS, large reply headers | also `./run.sh internet` |
    | `frame_src`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | also `./run.sh camera_streamer flash`, then `./run.sh camera_streamer video-check` (needs ffmpeg) |
 
-   Each flashes the board and replaces the app on it. Stored settings stay. The first build takes several minutes; give the command a long time limit or run it in the background. `test` waits up to 300 s for the result after flashing; a number after it changes that (`./run.sh app_tests test 600`).
+   Each of the others flashes the board and replaces the app on it. Stored settings stay. The first build takes several minutes; give the command a long time limit or run it in the background. `test` waits up to 300 s for the result after flashing; a number after it changes that (`./run.sh app_tests test 600`).
 
 3. **Wi-Fi credentials.** Without them the Wi-Fi tests in `app_tests` are ignored, and the integration tests cannot work. If `wifi-cred.txt` exists in the repo root, `./run.sh 04_wifi wifi-set` stores its content on the board. Do not open or print that file. If it does not exist, ask the user to create it.
 
-4. **Read the result.** Success is exit code 0, with `N Tests 0 Failures M Ignored` and `APP_TESTS DONE: PASS` in the output. Report the three numbers, and say which tests were ignored and why. Check the line `heap integrity:` too.
+4. **Read the result.** Success is exit code 0, with `N Tests 0 Failures M Ignored` and `APP_TESTS DONE: PASS` in the output. Report the three numbers, and say which tests were ignored and why. Check the line `heap integrity:` too. `tls-check` is different: it builds a combination that must be refused, and success is exit code 0 with `TLS CHECK TEST PASSED`.
 
 5. **If it fails:**
 
@@ -37,6 +38,8 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    | `No route to host` in the server checks | macOS has not given the terminal the Local Network permission |
    | a new file's tests do not appear | the file is missing from `SRCS` in `main/CMakeLists.txt` |
    | a changed default has no effect | `./run.sh app_tests clean`, then build again |
+   | `ERROR: TLS check failed` at the end of a build | the build has `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` and code other than `net_tls` that opens TLS sessions; the message names it and the two ways out. Do not work around the check (`docs/networking.md`) |
+   | `a TLS record does not fit its buffer` or `it may need a CBC cipher suite` in a stress run | what `net_tls` answers with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`; four live tests expect it, see `docs/testing.md` |
 
    `docs/testing.md` lists results that are known to be unreliable. Repeat a run to see whether a failure is stable, and report both runs. Do not weaken a test to make it pass.
 

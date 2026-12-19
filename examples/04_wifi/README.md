@@ -25,7 +25,7 @@ To change them later, press Enter in the monitor during the first 3 seconds afte
 ## Expected output
 
 ```
-Press Enter within 3 s to change the Wi-Fi settings...
+Press Enter within 3 s for setup (Wi-Fi and other settings)...
 before Wi-Fi:
 [diag] heap free=267392 min=262424 largest_block=131072 (bytes)
 connected in 3600 ms

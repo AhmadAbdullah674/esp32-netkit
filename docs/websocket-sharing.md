@@ -18,11 +18,11 @@ There are three ways to deal with that:
 
 ## Which one to choose
 
-- **To save memory, do not share; change a setting.** With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` an open `wss://` connection takes 2.5 KB of heap and not 24.5 KB, because its buffers exist only while data moves. Connections of their own then take less memory than a shared one, with any server and no further code. The line is in `tools/sdkconfig.many_tls`; [networking.md](networking.md#getting-more-memory-or-speed) says what it asks for in return.
+- **To save memory, do not share; change a setting.** With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` an open `wss://` connection takes 2.6 KB of heap and not 24.6 KB, because its buffers exist only while data moves. Connections of their own then take less memory than a shared one, with any server and no further code. The line is in `tools/sdkconfig.many_tls`; [networking.md](networking.md#getting-more-memory-or-speed) says what it asks for in return.
 - **Share a connection (B)** when the server supports it and one of these matters:
-  - *Opening must be quick or happens often.* A further WebSocket on an open connection takes 20 to 30 ms. A new connection takes about 2 seconds, most of it the computation of the TLS handshake.
+  - *Opening must be quick or happens often.* A further WebSocket on an open connection takes 13 to 20 ms as a rule. A new connection takes 1.5 to 2 seconds, most of it the computation of the TLS handshake.
   - *The number of connections is limited:* by the server, by a mobile network or router in between, or by the sockets on the board (10 by default).
-  - *The app uses HTTP/2 or gRPC already.* B then adds 4 KB of flash, because nghttp2 is in the firmware anyway. Otherwise it adds about 70 KB.
+  - *The app uses HTTP/2 or gRPC already.* B then adds about 5 KB of flash, because nghttp2 is in the firmware anyway. Otherwise it adds about 74 KB.
 - **Do not share** when one WebSocket carries a lot of data and another must be quick over a weak network. A lost packet holds up both, see [below](#what-keeps-the-websockets-apart).
 - **C** is for a server you write yourself that has no HTTP/2, when the number of connections is limited.
 
@@ -64,7 +64,7 @@ After that, the `ws_t` is used with the functions of `net_ws.h`, like any other.
 
 **Tasks.** There are two ways, and they can be mixed:
 
-- *A task for each WebSocket.* Each calls `ws_send_*()` and `ws_recv()` on its own `ws_t`. As with `net_ws`, a single `ws_t` belongs to one task at a time.
+- *A task for each WebSocket.* Each calls `ws_send_*()` and `ws_recv()` on its own `ws_t`. As with `net_ws`, a single `ws_t` belongs to one task at a time. Give the tasks priorities that let each of them run; the reason is [below](#what-keeps-the-websockets-apart).
 - *One task for several.* `ws_h2_wait()` takes a list of WebSockets and returns true when one of them has something. Then call `ws_recv()` on each with a timeout of 0. This saves the stacks of the other tasks. The list must not contain WebSockets that other tasks use:
 
   ```c
@@ -112,6 +112,8 @@ Without a shared connection, give `ws_recv()` a short timeout in place of the ca
 - **A server that stops reading one WebSocket** stops the sender on that one. `ws_send_*()` waits, up to the timeout given to `ws_h2_open()`, and after that the WebSocket is reset. The others go on if the server gives the connection as a whole more room than one stream can fill. That is up to the server: one that does not holds up all of them.
 - **A long message does not hold up short ones.** `net_ws` hands a message over in pieces of 1 KB, and the pieces of all WebSockets go out in the order in which they came.
 - **One lock** guards the connection, but nobody holds it while waiting for the network. When the network takes no more, one task waits until it does, for all of them. The others can read meanwhile what has arrived.
+- **Tasks get the lock in the order in which they asked for it,** whatever their priority. A FreeRTOS mutex goes to the waiting task with the highest priority, and the lock was two mutexes at first. On the board, a task of priority 1 next to two tasks of priority 3 and 4 that sent all the time then waited up to 1.3 s for a lock that nobody held for longer than 12 ms. Now the lock is handed straight to the task that has waited longest. In seven runs on the board, the longest that a short message and its echo took while two other tasks sent all the time was 69 to 90 ms in six runs and 595 ms in one (the test allows 1 s), and `ws_recv()` with a timeout of 0 took 46 to 70 ms at most. Up to 8 tasks wait in line; if there are more, the others try again every millisecond and can be passed.
+- **The lock lends no priority.** A mutex lends the task that holds it the priority of the tasks that wait for it; this lock does not. A task that holds it and is kept from running, because tasks of higher priority are busy with other work, holds up every task that waits for the lock, the receiving task too. The lock is held for moments only and never across a wait, but a task that does not get the processor does not give it back. So the tasks that share a connection should have priorities that let each of them run. In a run of the same code on FreeRTOS on the computer, with one core, a task of priority 6 waited 2 s for the lock while a task of priority 3 computed for 2 s and the holder had priority 1; with a mutex it waited 40 ms. On the board that takes both cores busy with other work. More than eight tasks waiting on one connection at the same moment are not served in order: the ones beyond eight try again at the next tick.
 - **What they do share is the TCP connection.** If a packet is lost, everything behind it waits until it has been sent again, on all WebSockets. What a large sender has already handed to TCP (up to 5.7 KB, the size of its send buffer) goes out before a short message that comes later. For a stream with a lot of data next to one that must be quick over a weak network, two connections are better.
 - **If the network takes nothing at all** for the timeout given to `ws_h2_open()`, the connection counts as lost, for all of them.
 
@@ -156,29 +158,29 @@ The board then connects to the proxy, so the proxy's certificate must be for the
 
 ## What it costs
 
-Measured on the DevKit V1 with `wss://` on 19 December 2026. "Default" is the kit's default configuration, "dynamic" is the same with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`.
+Measured on the DevKit V1 with `wss://` on 19 December 2026, with ESP-IDF v6.0.3 unless a line says otherwise. "Default" is the kit's default configuration, "dynamic" is the same with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`. Ranges are from the 5 runs of `./run.sh integration` on that day (default) and the 2 runs of `./run.sh integration stress` (dynamic). Figures marked **(v6.0)** are from 18 and 19 December with ESP-IDF v6.0 and were not measured again.
 
 | Heap | Default | Dynamic |
 |---|---|---|
-| A: each connection with `ws_connect()` | 24.5 KB | 2.5 KB |
-| B: the shared connection | 51 KB | 30 KB |
-| B: each WebSocket on it | 6 KB | 6 KB |
-| 3 WebSockets, A / B | 74 / 69 KB | 8 / 48 KB |
-| 6 WebSockets, A / B | 147 / 87 KB | 15 / 66 KB |
+| A: each connection with `ws_connect()` | 24.6 KB | 2.6 KB |
+| B: the shared connection | 50.9 to 52.7 KB; 51.1 KB in the last run | 29.1 to 29.4 KB |
+| B: each WebSocket on it | 5.7 to 6.2 KB | 5.7 to 6.2 KB |
+| 3 WebSockets, A / B | 74 / 69 KB | 8 / 47 KB |
+| 6 WebSockets, A / B | 147 / 87 KB | 16 / 65 KB |
 
-The last two lines are worked out from the ones above. With dynamic buffers, data on its way takes memory on top for a moment: 4.4 KB for each send, whatever its length, and for receiving as much as the record, up to 16.7 KB.
+The last two lines are worked out from the ones above, with 51.1 and 29.3 KB for the connection and 6 KB for each WebSocket. Without TLS the shared connection takes 28.1 to 29.9 KB, and 29.8 KB in the last run. With dynamic buffers, data on its way takes memory on top for a moment: 4.4 KB for each send, whatever its length, and for receiving as much as the record, up to 16.7 KB.
 
-Where the 51 KB go: 23 KB for the TCP and TLS connection, 19 KB for nghttp2, 4 KB for the stack of the receiving task, and 2.5 KB for `net_ws_h2` itself, 2 KB of it the read buffer. The remaining 2 to 3 KB were not traced. 16 KB of nghttp2's part is a send buffer whose size it does not let the program choose. [LATER.md](../LATER.md) has a note on that.
+Where the 51 KB go **(v6.0)**, worked out before the lock of the connection had its eight queues, which take about 0.8 KB: 23 KB for the TCP and TLS connection, 19 KB for nghttp2, 4 KB for the stack of the receiving task, and 2.5 KB for `net_ws_h2` itself, 2 KB of it the read buffer. The remaining 2 to 3 KB were not traced. 16 KB of nghttp2's part is a send buffer whose size it does not let the program choose. [LATER.md](../LATER.md) has a note on that.
 
 | | A | B |
 |---|---|---|
-| Time to open the first | about 1.8 s | about 1.8 s |
-| Time to open each further one | about 1.8 s | 19 to 29 ms |
-| 200 KB there and back on one WebSocket, without TLS | 1.2 to 1.5 s | 1.8 to 2.7 s |
-| Each of 3 WebSockets in the stress test (20 s, next to 3 busy HTTPS connections, dynamic buffers) | 405 to 537 KB each way | 194 to 234 KB each way |
-| Flash, in addition to `net_ws` | none | about 71 KB: nghttp2 62, `net_ws_h2` 3.6, ALPN 0.4, error texts 5; or about 4 KB if nghttp2 is there already |
+| Time to open the first | 1.4 to 1.7 s for TCP and TLS in the tests; 2.2 s in all in `07_websocket` | 1.5 to 1.8 s for the connection; 2.0 s for the connection and three WebSockets in `13_ws_h2` |
+| Time to open each further one | as for the first | 13 to 20 ms: three in 38 to 61 ms. In two of the seven runs the three took 0.6 to 0.7 s over TLS |
+| 200 KB there and back on one WebSocket, without TLS | 1.0 to 3.4 s (middle run 1.2 s) | 1.8 to 1.9 s (4 runs) |
+| Each of 3 WebSockets in the stress test (20 s, next to 3 busy HTTPS connections, dynamic buffers) | 440 to 473 KB each way | 130 to 146 KB each way |
+| Flash, in addition to `net_ws` | none | about 74 KB: nghttp2 63.8 and `net_ws_h2` 4.9 in the build of `13_ws_h2`, ALPN 0.4 and error texts 5 **(v6.0)**; or about 5 KB if nghttp2 is there already |
 
-A single WebSocket is slower on B. The size of its receive buffer is not the reason: 8 or 16 KB in place of 4 KB made no clear difference. The cause was not looked for further. Several WebSockets on one connection also share the speed of one TCP connection, where three connections get three shares.
+A single WebSocket is slower on B when the network is good: A took 1.0 to 1.2 s in three of the five runs and 2.5 and 3.4 s in the two others, while B took 1.8 to 1.9 s in each of the four runs that reported it. The size of its receive buffer is not the reason: 8 or 16 KB in place of 4 KB made no clear difference **(v6.0)**. The cause was not looked for further. Several WebSockets on one connection also share the speed of one TCP connection, where three connections get three shares.
 
 ## Limits
 

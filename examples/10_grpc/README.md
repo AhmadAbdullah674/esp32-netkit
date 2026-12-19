@@ -102,7 +102,7 @@ Because the service here is the "Greeter" of the gRPC quick-start guides, the he
 
 ## Cost
 
-Measured in this example's build (ESP-IDF v6.0, the kit's default settings):
+Measured in this example's build (ESP-IDF v6.0.3, the kit's default settings, 19 December 2026):
 
 | | Flash |
 |---|---|
@@ -110,7 +110,7 @@ Measured in this example's build (ESP-IDF v6.0, the kit's default settings):
 | `net_http2` | 3.1 KB |
 | nanopb (protobuf) | 8.0 KB |
 | `net_grpc` | 1.9 KB |
-| whole example | 988 KB |
+| whole example | 983 KB |
 
 RAM: an open channel takes about 50 KB of heap with TLS (measured on the board; most of it is the HTTP/2 connection, see `09_http2`), and during a call one block the size of the encoded request. The reply is decoded as it arrives, without a copy of the whole message.
 

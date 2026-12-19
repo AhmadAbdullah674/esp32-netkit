@@ -52,7 +52,7 @@ Do not use `idf.py create-project`: the result misses the kit's components, boar
 
    Read addresses and other settings with `storage_kv_get()`; do not write them into the source. Check every return value and print the reason from `net_last_error()`. Read the header of each component before calling it.
 
-4. **For TLS,** the board needs the server's root certificate as `certs/root_ca.pem` in its storage: `./run.sh <app> put-file LOCAL certs/root_ca.pem`. `examples/06_https_get` shows a client, `examples/08_http_server` a server.
+4. **For TLS,** the board needs the server's root certificate as `certs/root_ca.pem` in its storage: `./run.sh <app> put-file LOCAL certs/root_ca.pem`. `examples/06_https_get` shows a client, `examples/08_http_server` a server. An app with several TLS connections open at once can put `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` into `sdkconfig.defaults`, which saves about 20 KB of heap for each. It must then open TLS connections through the kit's components only, or the build stops; read "Getting more memory or speed" in `docs/networking.md` first.
 
 5. **For protobuf,** add `nanopb` to `PRIV_REQUIRES`, put `kit_proto("name.proto")` after `idf_component_register()`, and give sizes in `name.options`. `examples/11_protobuf` is the model.
 

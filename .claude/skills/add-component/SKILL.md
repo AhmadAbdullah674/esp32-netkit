@@ -28,6 +28,7 @@ description: Add a shared component to components/, or wrap a third-party C libr
 
 4. **Write the code.**
    - Use `osal` for tasks, mutexes and time, and `net_conn` or `net_socket` for connections.
+   - Open TLS connections through `net_conn` or `net_tls`, not with mbedTLS or esp-tls directly. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` a build stops if code other than `net_tls` opens TLS sessions (`docs/networking.md`).
    - Network components record failures with `net_set_error("text")` (a string constant) or `net_set_errorf()`.
    - Make the size of buffers visible as macros. Avoid large arrays on the stack; tasks here have 4 to 8 KB.
    - If build options are needed, add a `Kconfig` with a menu named "Kit: ..." as in `components/net_http/Kconfig`.

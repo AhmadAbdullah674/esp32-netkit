@@ -22,6 +22,7 @@ Wi-Fi credentials: `./run.sh 04_wifi` asks for them once and stores them on the 
 - `h264_ipcm`, `fmp4` and `video` are plain C without operating system calls; keep them so.
 - Small beats complete. If a change adds noticeable flash, give the difference: `./analyze.sh <app> size-save` before, `./analyze.sh <app> size-diff` after.
 - A call that fails says why in plain words (`net_last_error()` and the like).
+- TLS connections are opened through `net_tls` and the components on top of it. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` the build stops if other code opens them ([docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers)). After a change to that check or to the TLS code, run `./run.sh integration tls-check`; it needs no board.
 - The shell scripts must work with bash 3.2 and the BSD tools of macOS.
 - New source files start with the two SPDX lines the others have. Code copied from another project keeps its own copyright and licence notice, and the pull request says where it came from.
 

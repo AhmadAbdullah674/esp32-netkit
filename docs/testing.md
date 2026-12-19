@@ -7,6 +7,7 @@ Tests run on the ESP32 only. There is no build of the kit for the computer. Prog
 | `app_tests/` | `./run.sh app_tests test` | the board; Wi-Fi credentials on it for the Wi-Fi tests, which are otherwise reported as ignored |
 | `app_tests/integration/` | `./run.sh integration` | the board on the same network as this computer |
 | the same, with the stress tests | `./run.sh integration stress` | as above |
+| the build check for dynamic TLS buffers | `./run.sh integration tls-check` | no board |
 | `app_tests/internet/` | `./run.sh internet` | the board on a network with internet access |
 | `apps/camera_streamer/` | `./run.sh camera_streamer video-check [SECONDS]` | the app on the board, and ffmpeg on this computer |
 
@@ -18,14 +19,17 @@ What has run on hardware, and what has not.
 
 | Part | Last known result on a DevKit V1 |
 |---|---|
-| `app_tests` | 81 tests pass |
-| `integration` | 62 tests pass: 29 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC, 10 for WebSockets on one connection. One of them includes the checks made from the computer. The 2 stress tests are ignored here |
-| `integration stress` | all 64 tests pass |
+| `app_tests` | 84 tests pass, none ignored |
+| `integration` | 69 tests pass: 33 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC, 13 for WebSockets on one connection. One of them includes the checks made from the computer. The 2 stress tests are ignored here |
+| `integration stress` | all 71 tests pass |
+| `integration tls-check` | passes (a test of the build, without the board) |
 | `internet` | 2 tests pass |
-| `camera_streamer video-check` | passes |
-| Examples 01 to 13 | run on the board |
+| `camera_streamer video-check` | passes: 92 of 92 pictures the same |
+| Examples 01 to 13 and `camera_streamer` | built without a warning, flashed and run |
 
-The date of these results is 19 December 2026, except for examples 01 to 08, which ran earlier that month.
+These are the results of one run of everything on 19 December 2026, with ESP-IDF v6.0.3. The Espressif variants were not part of it; their last run is described [below](#espressif-variants).
+
+For the second board, `BOARD=esp32s3_devkitc`, `app_tests`, `app_tests/integration`, `app_tests/internet`, `08_http_server`, `13_ws_h2` and `camera_streamer` were built on the same day, without a warning. Nothing has run on that board.
 
 **A second check of the HTTP/2 and gRPC code.** `net_http2.c`, `net_grpc.c`, nghttp2, nanopb and the two live test files were also built once for the computer, with stand-ins for `net_conn`, `osal` and Unity's `TEST_CASE`, TLS through OpenSSL, and address and undefined-behaviour checking on. That build is not in the repo. It covered what is hard to do on a board:
 
@@ -63,10 +67,24 @@ Put a test here only if it cannot work on loopback. `tools/integration.py` makes
 | 7790 | `tools/test_server.py` | HTTPS as on 7782, but the server's bytes arrive in pieces of 1 to 7, so that the headers of TLS records are split |
 | 7791 | | HTTPS as on 7782, but the server's certificate arrives in two TLS records |
 | 7792 | | nothing: it breaks off each TLS handshake with the alert `no_application_protocol`, as nginx does when a client asks for HTTP/2 where there is none |
+| 7793 | | HTTPS as on 7782, but a warning arrives directly before the server's certificate |
+| 7794 | | HTTPS with a good certificate, but the server knows only cipher suites with CBC |
+| 7795 | | HTTPS as on 7782, but one bit is wrong in the first record of data that the server sends |
 
-In the test code the ports are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
+A run uses the ports 7777 to 7795. In the test code they are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
 
 `test_server.py` and `h2_server.py` share the server's side of a WebSocket, `tools/ws_session.py`, so both kinds of connection are tested with the same messages.
+
+**Four tests for dynamic TLS buffers** (`test_net_http_live.c`) run in both builds. `./run.sh integration stress` has `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, and the first three expect something else there, because of what `net_tls` does with that option ([networking.md](networking.md#getting-more-memory-or-speed)):
+
+| The server | `./run.sh integration` | `./run.sh integration stress` |
+|---|---|---|
+| sends its certificate in two TLS records (7791) | the request works | refused: `a TLS record does not fit its buffer (CONFIG_MBEDTLS_DYNAMIC_BUFFER)` |
+| sends a warning directly before its certificate (7793) | the request works | refused with the same text |
+| knows only cipher suites with CBC (7794) | the request works | refused: `the server refused the TLS handshake; it may need a CBC cipher suite, which net_tls leaves out with CONFIG_MBEDTLS_DYNAMIC_BUFFER` |
+| sends a reply in which one bit is wrong (7795) | the request fails with `TLS receive failed (-0x7180)`, and the next HTTPS request works | the same |
+
+Each of them also checks that the heap is intact and that no TLS connection is left open. That the first two do test the guard in `net_tls` was shown on the computer, with a build of the same kit code under AddressSanitizer that is not in the repo: without the kit's check of a record's size both write past the end of a heap block, and with it the connection is refused.
 
 **Stress tests** (`test_stress_live.c`): three HTTPS and three WSS connections to the computer are open at the same time, and six tasks send and receive on them for 20 seconds. Every byte that comes back is compared, with data that differs for each connection and message, so a mix-up would be noticed. One of the HTTPS connections is closed and opened again after every 10 requests, so that TLS handshakes happen under full load. At the end all six connections must still work. The second test is the same with the three WebSockets on one connection.
 
@@ -75,6 +93,18 @@ In the test code the ports are offsets from `test.port` (`main/live.h`). `grpc_s
 They need the settings in `tools/sdkconfig.many_tls` and are ignored without them. `./run.sh integration stress` builds with these settings into `build_stress/` and runs all integration tests, so the other tests are repeated with them too. What happens with the default settings, and the figures of both, are in [measurements.md](measurements.md#many-tls-connections-at-once).
 
 In one test the roles are swapped: the board serves on 8080 (plain) and 8443 (TLS) and prints `SERVER TEST READY <ip> <ports>`. `integration.py` then runs `tools/board_client.py` against it and reports through `GET /done?ok=1`. On macOS the terminal program needs the Local Network permission for that; a refusal shows as `No route to host`.
+
+## The build check for dynamic TLS buffers
+
+With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, a build must stop when code other than `net_tls` opens TLS sessions ([networking.md](networking.md#the-build-check-for-dynamic-tls-buffers)). `./run.sh integration tls-check` tests that. It needs no board and flashes nothing.
+
+The command builds a combination that must be refused: the integration tests with the settings in `tools/sdkconfig.many_tls` and with the Espressif variants, which open TLS connections through esp-tls. The build goes into `app_tests/integration/build_tls_check/`, and its output into `tls_check.log` in that folder. The test passes only if all of this is true:
+
+- the build failed;
+- it was stopped by the check, and the message names Espressif's esp-tls;
+- no `.elf` or `.bin` file is left in the build folder.
+
+It then prints `TLS CHECK TEST PASSED: the build was stopped, and no firmware is left` and exits with 0. Run it after a change to `tools/kit.cmake`, `tools/kit_tls_check.cmake`, `tools/tls_users.py` or the TLS components.
 
 ## Internet tests: `app_tests/internet/`
 
@@ -117,13 +147,13 @@ WIFI password: <password>
 ## Known unreliable results
 
 - The live 64 KB TCP echo test failed once in six runs: a stall of 5 s, on the first run after flashing. The cause was not found.
-- Twice the computer lost a stretch of serial output during a run. A repeated run passed. See [LATER.md](../LATER.md).
+- The computer loses stretches of the board's serial output. In each of the seven integration runs of 19 December 2026 with ESP-IDF v6.0.3, 64 bytes of 0xFF stood in place of a line of text once or twice. That cost a line of figures each time and never a result. Earlier, a run once lost several seconds of output and timed out; a repeated run passed. See [LATER.md](../LATER.md).
 
 ## Espressif variants
 
 `./run.sh integration espressif` runs the live tests with Espressif's implementations behind the kit's calls. They are for comparison only ([why](architecture.md#hand-written-protocols-and-espressifs)), and these failures are left as they are.
 
-Last run on the board, 17 December 2026, with all three on: 24 of 27 board tests and 24 of 26 checks from the computer passed.
+Last run on the board, 17 December 2026, with ESP-IDF v6.0 and all three on: 24 of 27 board tests and 24 of 26 checks from the computer passed. The variants have not been run with v6.0.3.
 
 - `wss://` failed because the kit's wrapper gave the length of the certificate one too long. This is corrected in `net_ws_esp.c` and has not been run again.
 - `esp_http_server` does not answer `Expect: 100-continue`. It waits for the first body byte before it calls a handler, and then sends 408.

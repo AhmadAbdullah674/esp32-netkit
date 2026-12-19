@@ -51,17 +51,17 @@ The request and reply structures are those of `net_http.h`, so code moves betwee
 
 ## Cost
 
-Measured in this example's build (ESP-IDF v6.0, the kit's default settings):
+Measured in this example's build (ESP-IDF v6.0.3, the kit's default settings, 19 December 2026):
 
 | | Flash |
 |---|---|
 | nghttp2 (HTTP/2 itself) | 62.7 KB |
 | `net_http2` (the calls above) | 4.1 KB |
-| whole example | 978 KB |
+| whole example | 974 KB |
 
 For comparison, the HTTP/1.1 client `net_http` is 3.7 KB.
 
-RAM, per open connection, measured on the board: 28 KB of heap without TLS and 50 KB with it. 16 KB of that is a send buffer inside nghttp2 whose size is fixed. An HTTP/1.1 client (`net_http`) over TLS takes 25 KB.
+RAM, per open connection, measured on the board in the integration tests: 27 to 28 KB of heap without TLS and 48 to 51 KB with it. 16 KB of that is a send buffer inside nghttp2 whose size is fixed. An HTTP/1.1 client (`net_http`) over TLS takes 25 KB.
 
 ## Things to try
 

@@ -38,7 +38,7 @@ Changed macroblocks are collected in a 12 KB buffer, which holds 30 of them. Wha
 
 ### Bit rate
 
-At 5 pictures a second a 320 x 240 stream of key pictures only needs about 4.6 Mbit/s, more than the 3.0 to 3.5 Mbit/s of TCP upload measured with default settings. Use 160 x 120, a lower rate, or scenes in which little changes, or tune the buffers ([networking.md](networking.md#getting-more-memory-or-speed)). Measured rates are in [measurements.md](measurements.md#video).
+At 5 pictures a second a 320 x 240 stream of key pictures only needs about 4.6 Mbit/s, more than the 1.8 to 3.4 Mbit/s of TCP upload measured with default settings. Use 160 x 120, a lower rate, or scenes in which little changes, or tune the buffers ([networking.md](networking.md#getting-more-memory-or-speed)). Measured rates are in [measurements.md](measurements.md#video).
 
 Some hardware decoders may not accept I_PCM. Test the player you need early.
 

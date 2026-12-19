@@ -30,4 +30,4 @@ status 200: Hello from C++, visitor 1
 status 200: Hello from C++, visitor 2
 ```
 
-Each heap line is followed by a list of the tasks and their free stack. Open the address in a browser, and the board's next visit to itself gets a higher number. The whole example takes 932 KB of flash.
+Each heap line is followed by a list of the tasks and their free stack. Open the address in a browser, and the board's next visit to itself gets a higher number. The whole example takes 919 KB of flash.
