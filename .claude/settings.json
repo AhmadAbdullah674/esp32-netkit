@@ -1,0 +1,6 @@
+{
+  "worktree": {
+    "baseRef": "head",
+    "symlinkDirectories": ["esp-idf", "third_party", ".tools", "certs"]
+  }
+}

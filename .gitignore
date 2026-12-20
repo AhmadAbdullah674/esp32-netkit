@@ -1,5 +1,6 @@
 # ESP-IDF framework clone (version: IDF_VERSION in setup.sh) - large, managed separately
-esp-idf/
+# (no slash at the end of these names: in a git worktree they are links)
+esp-idf
 esp-idf-old/
 
 # Build output
@@ -14,7 +15,7 @@ dependencies.lock
 .DS_Store
 
 # Local tool links created by setup.sh
-.tools/
+.tools
 build_debug/
 build_espressif/
 build_*/
@@ -24,19 +25,21 @@ build_*/
 sdkconfig
 
 # Third-party components fetched by setup.sh
-third_party/
+third_party
 
 # Local Wi-Fi credentials for testing, and copies of them; never commit
 wifi-cred*
 
 # Local agent state (.claude/worktrees/, .claude/settings.local.json, ...).
-# Only the skills are shared. The first line also undoes an ignore rule for
-# the whole folder in .git/info/exclude, if there is one.
+# Only the skills, the agents and settings.json are shared. The first line also
+# undoes an ignore rule for the whole folder in .git/info/exclude, if there is one.
 !.claude/
 .claude/*
 !.claude/skills/
+!.claude/agents/
+!.claude/settings.json
 
 __pycache__/
 
 # Test certificates and their private keys (tools/make_certs.py); never commit
-certs/
+certs

@@ -43,6 +43,23 @@ The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3,
 - `./run.sh <app>` and `./run.sh <app> monitor` do not end by themselves. In a script or an agent session, use `build`, `flash`, `test`, `integration` or `internet`.
 - `erase` and `erase-data` delete what is stored on the board, including Wi-Fi credentials. Run them only when asked to.
 
+## Splitting the work
+
+Work in parallel by default. The board is the only part that has to be used in turn.
+
+| Work | At the same time | Needs the board |
+|---|---|---|
+| Writing code, `./run.sh <app> build` | several, each in its own git worktree | no |
+| `./analyze.sh`, `./run.sh integration tls-check`, documentation, review, research | several | no |
+| `flash`, `test`, `integration`, `internet`, `video-check`, board settings | **one** | yes |
+
+- **Agree on the public header first.** After that the component, its tests and its example can be written at the same time.
+- **Give board work to the agent `board`** ([.claude/agents/board.md](.claude/agents/board.md)), with the path of the worktree to test. It flashes, tests and reports, and does not edit. Use one at a time: nothing in `run.sh` makes two board commands wait for each other, and a second one can flash over a test that is running. Go on with work that does not need the result, but leave the files of that worktree alone until it has reported.
+- **Commit in the worktree before handing it over,** so that the result belongs to a known state. After merging several branches, run the tests again on the merged code.
+- **Files that many changes touch** (`app_tests/main/CMakeLists.txt`, `README.md`, `ESP32_GUIDE.md`, `setup.sh`, `tools/kit.cmake`) are edited by the main session, not by several agents at once.
+- **Worktrees made by Claude Code** link `esp-idf/`, `third_party/`, `.tools/` and `certs/` to the main checkout (`.claude/settings.json`). Do not run `setup.sh` in one: it would change them for everybody. The first build in a worktree is a full build, so make a small change without one.
+- **Run builds and board commands in the background,** and answer the user's questions while they run.
+
 ## Layering rules
 
 1. **Portable core:** `h264_ipcm`, `fmp4` and `video` are pure C without operating system or ESP-IDF calls. Keep them that way.
