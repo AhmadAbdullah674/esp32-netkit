@@ -33,7 +33,8 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    | `Task watchdog got triggered` and `Backtrace:` | not a crash: one core was busy for 5 s. Normal during the stress tests; elsewhere look for a task that never waits |
    | `no test result within ... s` | a hang, or a board that restarts again and again; the last test named in the output is the place to look |
    | stack overflow, or a crash in unrelated code | look at `stack_free` in the `[diag]` lines, and at `./analyze.sh app_tests stack` |
-   | `is in use by ...` | another program holds the serial port; ask the user to close it, do not stop it yourself |
+   | `Waiting for the board: in use by ...` | not a failure: another `run.sh` command uses the board, and this one goes on when that has ended |
+   | `is in use by ...` or `is still in use by ...` | a monitor, GDB or another program holds the board; ask the user to close it, do not stop it yourself |
    | `Failed to connect to ESP32` | hold the BOOT button while flashing starts |
    | `No route to host` in the server checks | macOS has not given the terminal the Local Network permission |
    | a new file's tests do not appear | the file is missing from `SRCS` in `main/CMakeLists.txt` |

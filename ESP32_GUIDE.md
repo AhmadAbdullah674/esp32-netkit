@@ -144,7 +144,7 @@ After this, `idf.py`, `xtensa-esp32-elf-gcc`, `openocd`, `xtensa-esp32-elf-gdb` 
 
 The app must use the `diag` component (or list `esp_gdbstub` in `PRIV_REQUIRES`), otherwise GDB support is not built; `run.sh` reports that.
 
-Only one program can hold the serial port. Close minicom, screen or another monitor before flashing; `run.sh` names the program holding the port.
+Only one program can hold the serial port. Close minicom, screen or another monitor before flashing; `run.sh` names the program holding the port. `run.sh` commands that use the board take turns, also when they are started from different copies or git worktrees of the repo: a second one builds, then waits up to 1800 s for the first to end (`BOARD_WAIT=<seconds>` changes that). It does not wait for a monitor or GDB, which do not end by themselves.
 
 ## 3a. Build-time analysis: `analyze.sh`
 

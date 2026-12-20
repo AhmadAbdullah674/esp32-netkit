@@ -10,6 +10,7 @@
 # <app> is a folder name under examples/ or apps/ (e.g. 02_tasks), "app_tests", or a path.
 # Run "./run.sh help" for the commands.
 # Serial port: found automatically, or set ESPPORT=/dev/...
+# One command at a time uses the board; others wait up to BOARD_WAIT seconds (1800).
 # Board: devkit_v1, or set BOARD=<folder under boards/>  (docs/boards.md)
 
 set -eu
@@ -24,6 +25,9 @@ Usage: ./run.sh list
        ./run.sh <app> [command] [args]
        BOARD=<name> ./run.sh <app> [command] [args]
                     for another board: a folder under boards/ (default: devkit_v1)
+       BOARD_WAIT=<seconds> ./run.sh <app> [command] [args]
+                    how long to wait while another run.sh command, from this or
+                    another copy of the repo, uses the board (default: 1800)
 
 Everyday
   run          build, flash, open the monitor (default)
@@ -206,6 +210,28 @@ check_port_free() {
     [ -z "$holder" ] || fail "$1 is in use by $holder. Close it and try again."
 }
 
+# Take the board on PORT for the rest of this command, waiting for other run.sh
+# commands that use it. The lock is a file outside the repo, so it also holds
+# between git worktrees and copies of the repo. It is released when this script
+# and what it started have ended (tools/board_lock.py). Build before taking it,
+# so that others can use the board during the build.
+take_board() {
+    case "${BOARD_WAIT:-1800}" in
+        *[!0-9]*) fail "BOARD_WAIT must be a whole number of seconds, not '$BOARD_WAIT'" ;;
+    esac
+    case "$CMD" in
+        run|monitor|debug|gdb) ends=stays ;;
+        *)                     ends=ends ;;
+    esac
+    # /dev/tty.X and /dev/cu.X are the same board.
+    name="$(basename "$PORT" | sed -e 's/^tty\.//' -e 's/^cu\.//')"
+    lock="/tmp/esp32-netkit-$(id -u)-$name.lock"
+    exec 9>>"$lock" || fail "Cannot open the lock file $lock"
+    python "$ROOT/tools/board_lock.py" 9 "$lock" "${BOARD_WAIT:-1800}" "$ends" \
+        "\"run.sh $APP $CMD\" (pid $$, in $ROOT)" || exit 1
+    check_port_free "$PORT"
+}
+
 # Where a build goes, and the idf.py arguments for it. The default board builds
 # in build/ with the app's sdkconfig. Every other board, and the variants
 # "debug" and "espressif", have a folder with an sdkconfig of their own.
@@ -258,9 +284,9 @@ use_build ""
 case "$CMD" in
     build)      idf build
                 echo "To put it on the board: $([ "$BOARD" = devkit_v1 ] || echo "BOARD=$BOARD ")./run.sh $APP flash" ;;
-    flash)      PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash ;;
-    monitor)    PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" monitor ;;
-    run)        PORT="$(find_port)"; check_port_free "$PORT"; idf -p "$PORT" flash monitor ;;
+    flash)      PORT="$(find_port)"; idf build; take_board; idf -p "$PORT" flash ;;
+    monitor)    PORT="$(find_port)"; take_board; idf -p "$PORT" monitor ;;
+    run)        PORT="$(find_port)"; idf build; take_board; idf -p "$PORT" flash monitor ;;
     menuconfig) idf menuconfig ;;
     clean)      rm -rf build build_* sdkconfig sdkconfig.old
                 echo "Removed build output and sdkconfig in $APP_DIR (settings are rebuilt from the defaults)" ;;
@@ -300,7 +326,8 @@ case "$CMD" in
             *) fail "Unknown variant '$1'. Use: ./run.sh integration [stress|espressif|tls-check]" ;;
         esac
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        idf build
+        take_board
         idf -p "$PORT" flash
         python "$ROOT/tools/integration.py" "$PORT"
         ;;
@@ -309,14 +336,16 @@ case "$CMD" in
         # Tests against public web sites. The root certificate in the app's
         # folder is stored on the board first.
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        idf build
+        take_board
         idf -p "$PORT" flash
         python "$ROOT/tools/internet.py" "$PORT" --root "$APP_DIR/root_ca.pem"
         ;;
 
     test)
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        idf build
+        take_board
         idf -p "$PORT" flash
         python "$ROOT/tools/wait_tests.py" "$PORT" "${1:-300}"
         ;;
@@ -328,11 +357,11 @@ case "$CMD" in
     debug)
         use_build debug -D KIT_DEBUG=1
         PORT="$(find_port)"
-        check_port_free "$PORT"
         idf build
         if ! grep -q '^CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME=y' "$OUT/sdkconfig"; then
             fail "GDB support is not in this build. Add 'diag' (or 'esp_gdbstub') to PRIV_REQUIRES in $APP_DIR/main/CMakeLists.txt, then run: ./run.sh $APP clean"
         fi
+        take_board
         echo "In the monitor: Ctrl+C opens GDB, Ctrl+] exits. GDB commands: ./run.sh $APP tasks-help"
         idf -p "$PORT" flash monitor
         ;;
@@ -340,7 +369,7 @@ case "$CMD" in
         use_build debug -D KIT_DEBUG=1
         ELF="$(find_elf "$OUT")" || fail "No debug build. Run first: ./run.sh $APP debug"
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         # Ctrl+C (0x03) on the serial line makes the running program enter its GDB stub.
         python -c "
 import serial, sys, time
@@ -365,10 +394,10 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
 
     erase)
         PORT="$(find_port)"
-        check_port_free "$PORT"
         printf 'Erase ALL flash on %s (app, settings, stored files)? [y/N] ' "$PORT"
         read -r answer
         [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
+        take_board
         idf -p "$PORT" erase-flash
         ;;
 
@@ -378,7 +407,8 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
   WIFI SSID: <network name>
   WIFI password: <password>"
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        idf build
+        take_board
         idf -p "$PORT" flash
         python "$ROOT/tools/board_setup.py" "$PORT" --wifi "$FILE" \
             --wait "WIFI CONNECTED" --wait "WIFI NOT CONNECTED"
@@ -387,14 +417,14 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         [ $# -ge 2 ] || fail "Usage: ./run.sh $APP set KEY VALUE"
         KEY="$1"; shift
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         python "$ROOT/tools/board_setup.py" "$PORT" --set "$KEY=$*"
         ;;
     set-host)
         # Tell the board this computer's address: echo.host for 05_tcp_echo,
         # test.host for the examples that use tools/test_server.py.
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
         echo "This computer is $HOST_IP"
         python "$ROOT/tools/board_setup.py" "$PORT" --set "echo.host=$HOST_IP" --set "test.host=$HOST_IP"
@@ -408,7 +438,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         esac
         [ -f "$LOCAL" ] || fail "No file at $1"
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         python "$ROOT/tools/board_setup.py" "$PORT" --put "$LOCAL" "$2"
         ;;
     echo-server)
@@ -422,7 +452,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
         # Tell the board where its video frames come from (setting video.src):
         # this computer's frame server by default, or "pattern", "camera", or a URL.
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         SRC="${1:-}"
         if [ -z "$SRC" ]; then
             HOST_IP="$(python -c "import sys; sys.path.insert(0, '$ROOT/tools'); import echo_server; print(echo_server.local_ip())")"
@@ -440,7 +470,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
             *) RECORD_S="$1"; shift ;;
         esac
         PORT="$(find_port)"
-        check_port_free "$PORT"
+        take_board
         python "$ROOT/tools/frame_server.py" --check "$RECORD_S" --serial "$PORT" "$@"
         ;;
     test-server)
@@ -490,11 +520,11 @@ for example:  ./run.sh 11_protobuf proto-decode main/sensor.proto demo.Reading 0
 
     erase-data)
         PORT="$(find_port)"
-        check_port_free "$PORT"
         [ -f "$OUT"/partition_table/partition-table.bin ] || fail "Build first: ./run.sh $APP build"
         printf 'Erase the stored files and settings (app_data partition) on %s? [y/N] ' "$PORT"
         read -r answer
         [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Cancelled."; exit 0; }
+        take_board
         python "$IDF_PATH/components/partition_table/parttool.py" -p "$PORT" \
             --partition-table-file "$OUT"/partition_table/partition-table.bin \
             erase_partition --partition-name app_data

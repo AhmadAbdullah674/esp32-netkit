@@ -39,7 +39,7 @@ The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3,
 - `<app>` is a folder name under `examples/` or `apps/`, a path from the repo root (`app_tests`), or any path.
 - `run.sh` and `analyze.sh` activate the environment themselves and have a `help` command. The full reference is [ESP32_GUIDE.md](ESP32_GUIDE.md).
 - `BOARD=<name>` in front of either script selects a folder under `boards/`; the default is `devkit_v1`. Other boards build in `build_<name>/`.
-- The serial port is found automatically; set `ESPPORT=/dev/...` if there are several. Only one program can hold it.
+- The serial port is found automatically; set `ESPPORT=/dev/...` if there are several. Only one program can hold it. `run.sh` commands that use the board take turns, also between worktrees: a second one waits up to `BOARD_WAIT` seconds (1800).
 - `./run.sh <app>` and `./run.sh <app> monitor` do not end by themselves. In a script or an agent session, use `build`, `flash`, `test`, `integration` or `internet`.
 - `erase` and `erase-data` delete what is stored on the board, including Wi-Fi credentials. Run them only when asked to.
 
@@ -54,7 +54,7 @@ Work in parallel by default. The board is the only part that has to be used in t
 | `flash`, `test`, `integration`, `internet`, `video-check`, board settings | **one** | yes |
 
 - **Agree on the public header first.** After that the component, its tests and its example can be written at the same time.
-- **Give board work to the agent `board`** ([.claude/agents/board.md](.claude/agents/board.md)), with the path of the worktree to test. It flashes, tests and reports, and does not edit. Use one at a time: nothing in `run.sh` makes two board commands wait for each other, and a second one can flash over a test that is running. Go on with work that does not need the result, but leave the files of that worktree alone until it has reported.
+- **Give board work to the agent `board`** ([.claude/agents/board.md](.claude/agents/board.md)), with the path of the worktree to test. It flashes, tests and reports, and does not edit. Use one at a time. Go on with work that does not need the result, but leave the files of that worktree alone until it has reported.
 - **Commit in the worktree before handing it over,** so that the result belongs to a known state. After merging several branches, run the tests again on the merged code.
 - **Files that many changes touch** (`app_tests/main/CMakeLists.txt`, `README.md`, `ESP32_GUIDE.md`, `setup.sh`, `tools/kit.cmake`) are edited by the main session, not by several agents at once.
 - **Worktrees made by Claude Code** link `esp-idf/`, `third_party/`, `.tools/` and `certs/` to the main checkout (`.claude/settings.json`). Do not run `setup.sh` in one: it would change them for everybody. The first build in a worktree is a full build, so make a small change without one.
