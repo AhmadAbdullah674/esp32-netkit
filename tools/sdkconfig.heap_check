@@ -1,0 +1,8 @@
+# Added by "./run.sh integration stress" on top of tools/sdkconfig.many_tls.
+#
+# The heap puts a known value in front of and behind every block and looks
+# at both when the block is freed. One byte written past a block then stops
+# the program with "CORRUPT HEAP". The stress run uses it to show that
+# nothing writes past the TLS buffers, which CONFIG_MBEDTLS_DYNAMIC_BUFFER
+# makes exactly as large as each record. It costs 12 bytes for each block.
+CONFIG_HEAP_POISONING_LIGHT=y

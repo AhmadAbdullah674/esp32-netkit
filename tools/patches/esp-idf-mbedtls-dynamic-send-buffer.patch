@@ -1,0 +1,33 @@
+For ESP-IDF v6.0.3, applied by setup.sh (also: ./setup.sh apply-patch).
+
+With CONFIG_MBEDTLS_DYNAMIC_BUFFER=y, ESP-IDF replaces the send buffer of a
+TLS connection after each send by one of 37 bytes. mbedTLS writes its alerts
+into that buffer without asking for a larger one, and an encrypted alert has
+39 bytes with GCM and up to 93 with CBC, so it is written past the end of
+the heap block. This makes the idle buffer 93 bytes long. It costs 56 bytes
+of heap for each open TLS connection.
+
+v6.0 to v6.0.3, v6.1.1 and v6.2-beta1 have the fault. When IDF_VERSION in
+setup.sh changes, look at TX_IDLE_BUFFER_SIZE again: if ESP-IDF has made it
+large enough, delete this file and the check for it in
+tools/kit_tls_check.cmake.
+
+diff --git a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
+index dec0ca78..7eefb5c6 100644
+--- a/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
++++ b/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c
+@@ -16,7 +16,13 @@
+ #define CACHE_IV_SIZE (16)
+ #define CACHE_BUFFER_SIZE (CACHE_IV_SIZE + COUNTER_SIZE)
+ 
+-#define TX_IDLE_BUFFER_SIZE (MBEDTLS_SSL_HEADER_LEN + CACHE_BUFFER_SIZE)
++/* esp32-netkit (tools/patches/): this was MBEDTLS_SSL_HEADER_LEN +
++ * CACHE_BUFFER_SIZE, 37 bytes. But mbedTLS writes its alerts into the idle
++ * buffer without asking for a larger one first, and an encrypted alert is
++ * longer: the header and the IV, then up to 64 bytes with CBC and SHA-384
++ * (2 bytes of alert, 48 of checksum, padding to a multiple of 16). */
++#define TX_IDLE_ALERT_MAX (64)
++#define TX_IDLE_BUFFER_SIZE (MBEDTLS_SSL_HEADER_LEN + CACHE_IV_SIZE + TX_IDLE_ALERT_MAX)
+ 
+ #define ESP_MBEDTLS_RETURN_IF_RX_BUF_STATIC(ssl) \
+     do { \

@@ -21,6 +21,7 @@ The only board the kit has been tested on is the ESP32 DevKit V1 (ESP32-D0WD-V3,
 
 ```bash
 ./setup.sh                       # install ESP-IDF, toolchain, third-party code, Python environments
+./setup.sh apply-patch           # only apply tools/patches/*.patch to ESP-IDF (setup.sh does it too)
 . ./env.sh                       # put idf.py and the toolchain on PATH in this shell
 ./run.sh list                    # apps
 ./run.sh <app> build             # build only; needs no board
@@ -70,6 +71,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 - Shell scripts must run on bash 3.2 and BSD tools, which is what macOS ships: no associative arrays, no `mapfile`, no `${x,,}`, no `sed -i` without a suffix, no `strtonum` in awk. Use Python for real parsing.
 - Scripts in `tools/` run in ESP-IDF's Python environment. `h2_server.py`, `grpc_server.py`, `proto_decode.py` and nanopb's generator run in `.tools/kit_env`, because ESP-IDF holds `protobuf` at an old version.
 - Third-party code is pinned in `THIRD_PARTY` in `setup.sh` and fetched into `third_party/`. Builds download nothing, and the ESP-IDF component manager is not used for it.
+- Corrections to ESP-IDF that the pinned version lacks are patch files in `tools/patches/`, each with its reason in its first lines. `setup.sh` applies them to `esp-idf/` on every run and stops if one does not fit. Never edit `esp-idf/` by hand. When `IDF_VERSION` changes, check each patch: delete it if ESP-IDF has the correction, otherwise make it fit.
 
 ## Build configuration
 
@@ -77,7 +79,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 - Defaults are stacked, later files win: `tools/sdkconfig.kit`, `boards/<board>/sdkconfig.defaults`, the app's `sdkconfig.defaults`, then the overlay of a special build (`tools/sdkconfig.debug`, `.many_tls` or `.espressif`).
 - `sdkconfig` is generated and git-ignored. After changing any defaults file, run `./run.sh <app> clean`.
 - `.proto` files are turned into C by the build through `kit_proto()`. Never commit `*.pb.c` or `*.pb.h`.
-- With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` (the line in `tools/sdkconfig.many_tls`) only `net_tls` may open TLS sessions, because only `net_tls` guards against that option's faults in the pinned ESP-IDF. `tools/kit.cmake` adds a check to every build with the option (`tools/kit_tls_check.cmake`, `tools/tls_users.py`): the build stops with `ERROR: TLS check failed ...` and deletes the firmware if other code is linked that opens TLS sessions. That is esp-tls and everything on it (`esp_http_client`, `esp_https_server`, `esp_websocket_client`, MQTT), the `*_esp.c` variants, an app's own `mbedtls_ssl_setup()`, and enterprise Wi-Fi. The way out is to switch the option off or to use the kit's TLS components only. There is no switch to skip the check; do not add one. Details: [docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers).
+- With `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` (the line in `tools/sdkconfig.many_tls`) only `net_tls` may open TLS sessions, because only `net_tls` guards against that option's fault on the receive side in the pinned ESP-IDF. The fault on the send side is corrected by `tools/patches/esp-idf-mbedtls-dynamic-send-buffer.patch`; a build with the option stops if the ESP-IDF in use does not have it. `tools/kit.cmake` adds a check to every build with the option (`tools/kit_tls_check.cmake`, `tools/tls_users.py`): the build stops with `ERROR: TLS check failed ...` and deletes the firmware if other code is linked that opens TLS sessions. That is esp-tls and everything on it (`esp_http_client`, `esp_https_server`, `esp_websocket_client`, MQTT), the `*_esp.c` variants, an app's own `mbedtls_ssl_setup()`, and enterprise Wi-Fi. The way out is to switch the option off or to use the kit's TLS components only. There is no switch to skip the check; do not add one. Details: [docs/networking.md](docs/networking.md#the-build-check-for-dynamic-tls-buffers).
 
 ## Adding things
 
@@ -93,7 +95,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 - Put a test in `app_tests/main/test_<component>.c`. Network code is tested there against a server on the board itself, through 127.0.0.1. Put a test in `app_tests/integration/` only if it cannot work that way.
 - A change to a component is done when `./run.sh app_tests test` passes; a change to a network component also needs `./run.sh integration`.
 - After a change to `tools/kit.cmake`, `tools/kit_tls_check.cmake`, `tools/tls_users.py` or the TLS components (`net_tls`, the `*_esp.c` variants), run `./run.sh integration tls-check`. It needs no board and passes only if the forbidden build is stopped by the check and leaves no firmware.
-- The test servers of an integration run use the ports 7777 to 7795; `tools/test_server.py` has 7781 to 7785 and 7790 to 7795. A new mode of that server takes the next free offset: in `tools/test_server.py` (raise `LAST` too), in `app_tests/integration/main/live.h` (the value there is 4 higher, because the echo server's ports come first), and in the port table of [docs/testing.md](docs/testing.md).
+- The test servers of an integration run use the ports 7777 to 7796; `tools/test_server.py` has 7781 to 7785 and 7790 to 7796. A new mode of that server takes the next free offset: in `tools/test_server.py` (raise `LAST` too), in `app_tests/integration/main/live.h` (the value there is 4 higher, because the echo server's ports come first), and in the port table of [docs/testing.md](docs/testing.md).
 - The steps and what to do when a run fails are in the skill [test-on-board](.claude/skills/test-on-board/SKILL.md). Details are in [docs/testing.md](docs/testing.md), including which parts have run on hardware.
 - For questions of size, use the skill [analyze-size](.claude/skills/analyze-size/SKILL.md).
 

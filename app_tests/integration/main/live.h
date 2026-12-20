@@ -29,6 +29,7 @@ enum {
     LIVE_WARNING = 16,      /* LIVE_HTTPS, with a warning in front of the server's certificate */
     LIVE_CBC_ONLY = 17,     /* https://, good certificate, only cipher suites with CBC */
     LIVE_DAMAGED = 18,      /* LIVE_HTTPS, with one bit wrong in the first record of data from the server */
+    LIVE_CBC_DAMAGED = 19,  /* LIVE_CBC_ONLY, with the same damage */
 };
 
 /* Write "scheme://<computer>:<port><path>" into url. Fails the test if the

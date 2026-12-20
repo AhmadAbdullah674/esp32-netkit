@@ -20,8 +20,8 @@ What has run on hardware, and what has not.
 | Part | Last known result on a DevKit V1 |
 |---|---|
 | `app_tests` | 84 tests pass, none ignored |
-| `integration` | 69 tests pass: 33 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC, 13 for WebSockets on one connection. One of them includes the checks made from the computer. The 2 stress tests are ignored here |
-| `integration stress` | all 71 tests pass |
+| `integration` | 70 tests pass: 34 for sockets, HTTP, WebSocket and the server, 14 for HTTP/2, 9 for gRPC, 13 for WebSockets on one connection. One of them includes the checks made from the computer. The 2 stress tests are ignored here |
+| `integration stress` | all 72 tests pass |
 | `integration tls-check` | passes (a test of the build, without the board) |
 | `internet` | 2 tests pass |
 | `camera_streamer video-check` | passes: 92 of 92 pictures the same |
@@ -70,21 +70,23 @@ Put a test here only if it cannot work on loopback. `tools/integration.py` makes
 | 7793 | | HTTPS as on 7782, but a warning arrives directly before the server's certificate |
 | 7794 | | HTTPS with a good certificate, but the server knows only cipher suites with CBC |
 | 7795 | | HTTPS as on 7782, but one bit is wrong in the first record of data that the server sends |
+| 7796 | | the same damage on a connection to 7794, so with CBC |
 
-A run uses the ports 7777 to 7795. In the test code they are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
+A run uses the ports 7777 to 7796. In the test code they are offsets from `test.port` (`main/live.h`). `grpc_server.py` serves `helloworld.Greeter` of the example and `kittest.Tester` of the tests, compiled from the `.proto` files when it starts.
 
 `test_server.py` and `h2_server.py` share the server's side of a WebSocket, `tools/ws_session.py`, so both kinds of connection are tested with the same messages.
 
-**Four tests for dynamic TLS buffers** (`test_net_http_live.c`) run in both builds. `./run.sh integration stress` has `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, and the first three expect something else there, because of what `net_tls` does with that option ([networking.md](networking.md#getting-more-memory-or-speed)):
+**Five tests for dynamic TLS buffers** (`test_net_http_live.c`) run in both builds. `./run.sh integration stress` has `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`, and the first two expect something else there, because of what `net_tls` does with that option ([networking.md](networking.md#getting-more-memory-or-speed)):
 
 | The server | `./run.sh integration` | `./run.sh integration stress` |
 |---|---|---|
 | sends its certificate in two TLS records (7791) | the request works | refused: `a TLS record does not fit its buffer (CONFIG_MBEDTLS_DYNAMIC_BUFFER)` |
 | sends a warning directly before its certificate (7793) | the request works | refused with the same text |
-| knows only cipher suites with CBC (7794) | the request works | refused: `the server refused the TLS handshake; it may need a CBC cipher suite, which net_tls leaves out with CONFIG_MBEDTLS_DYNAMIC_BUFFER` |
+| knows only cipher suites with CBC (7794) | the request works | the same |
 | sends a reply in which one bit is wrong (7795) | the request fails with `TLS receive failed (-0x7180)`, and the next HTTPS request works | the same |
+| does that with a CBC cipher suite (7796) | as above | the same |
 
-Each of them also checks that the heap is intact and that no TLS connection is left open. That the first two do test the guard in `net_tls` was shown on the computer, with a build of the same kit code under AddressSanitizer that is not in the repo: without the kit's check of a record's size both write past the end of a heap block, and with it the connection is refused.
+Each of them also checks that the heap is intact and that no TLS connection is left open. The stress build has heap poisoning as well (`tools/sdkconfig.heap_check`): the heap then stops the program with `CORRUPT HEAP` if one byte is written past a block. The last two tests rely on that. After a damaged record mbedTLS sends an alert, which with the option goes into the send buffer that ESP-IDF keeps between sends. The alert has 39 bytes with GCM and 93 with CBC and SHA-384, and the buffer had 37 before the kit's patch (`tools/patches/`). That the first two do test the guard in `net_tls` was shown on the computer, with a build of the same kit code under AddressSanitizer that is not in the repo: without the kit's check of a record's size both write past the end of a heap block, and with it the connection is refused.
 
 **Stress tests** (`test_stress_live.c`): three HTTPS and three WSS connections to the computer are open at the same time, and six tasks send and receive on them for 20 seconds. Every byte that comes back is compared, with data that differs for each connection and message, so a mix-up would be noticed. One of the HTTPS connections is closed and opened again after every 10 requests, so that TLS handshakes happen under full load. At the end all six connections must still work. The second test is the same with the three WebSockets on one connection.
 

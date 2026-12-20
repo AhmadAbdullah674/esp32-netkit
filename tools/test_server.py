@@ -22,6 +22,7 @@ Usage: test_server.py [--port 7781]
           suites with CBC (TLS 1.2)
   PORT+14 the same as PORT+1, but one bit is wrong in the first record of data
           that the server sends (TLS 1.2 connections only)
+  PORT+15 the same damage on a connection to PORT+13
 
 HTTP addresses:
   GET  /hello             a short text, with the header "X-Test: yes"
@@ -60,7 +61,8 @@ import ws_session       # noqa: E402
 from ws_session import pattern      # noqa: E402
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-CBC_ONLY = 'ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES256-SHA384'     # OpenSSL's names
+# OpenSSL's names. The one with SHA-384 first: its records are the longest.
+CBC_ONLY = 'ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES128-SHA256'
 # Port offset, certificate, cipher suites (None: what Python offers).
 TLS_PORTS = ((1, 'server', None), (2, 'wrong_issuer', None), (3, 'wrong_host', None), (4, 'expired', None),
              (13, 'server', CBC_ONLY))
@@ -284,7 +286,9 @@ def damaged_record():
 
 
 # PORT+5 to PORT+8 belong to h2_server.py and grpc_server.py.
-RELAYS = ((9, small_packets), (10, two_records), (12, warning_first), (14, damaged_record))
+# Port offset, port offset of the server behind it, what is done to its bytes.
+RELAYS = ((9, 1, small_packets), (10, 1, two_records), (12, 1, warning_first), (14, 1, damaged_record),
+          (15, 13, damaged_record))
 
 
 def relay(conn, peer, port, cut):
@@ -314,7 +318,7 @@ def relay(conn, peer, port, cut):
 
 
 REFUSING = 11       # the port offset
-LAST = 14           # the highest port offset in use
+LAST = 15           # the highest port offset in use
 
 
 def refuse_protocol(conn):
@@ -345,10 +349,11 @@ def start(port, certs_dir, be_quiet=False):
         srv = echo_server.tcp_listener(port + offset)
         threading.Thread(target=echo_server.serve,
                          args=(srv, lambda c, p, ctx=context: handle(c, p, ctx)), daemon=True).start()
-    for offset, cut in RELAYS:
+    for offset, behind, cut in RELAYS:
         srv = echo_server.tcp_listener(port + offset)
         threading.Thread(target=echo_server.serve,
-                         args=(srv, lambda c, p, cut=cut: relay(c, p, port + 1, cut())), daemon=True).start()
+                         args=(srv, lambda c, p, behind=behind, cut=cut: relay(c, p, port + behind, cut())),
+                         daemon=True).start()
     srv = echo_server.tcp_listener(port + REFUSING)
     threading.Thread(target=echo_server.serve, args=(srv, lambda c, p: refuse_protocol(c)), daemon=True).start()
 

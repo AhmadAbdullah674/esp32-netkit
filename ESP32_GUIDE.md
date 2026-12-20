@@ -43,6 +43,7 @@ Toolchains, OpenOCD, GDB and the IDF Python venv live in `~/.espressif/` (outsid
 ```bash
 ./setup.sh            # Python check, ESP-IDF v6.0.3 clone, esp32 toolchain
 ./setup.sh esp32,esp32s3   # more chips; choosing and adding boards: docs/boards.md
+./setup.sh apply-patch     # only apply the kit's corrections to ESP-IDF (tools/patches/); setup.sh does it too
 ```
 
 The script is safe to run again. The manual steps it performs are below, for reference.
@@ -429,7 +430,7 @@ The test servers can also be run by hand, for trying things from the board or wi
 ```bash
 . ./env.sh
 python tools/test_server.py          # http/ws on 7781, https/wss on 7782, bad certificates on 7783-7785,
-                                     # unusual TLS traffic on 7790-7795 (docs/testing.md has the list)
+                                     # unusual TLS traffic on 7790-7796 (docs/testing.md has the list)
 python tools/board_client.py BOARD_ADDRESS     # check a board running the integration firmware
 ./run.sh app_tests test-server       # the same test server through run.sh
 ./run.sh app_tests certs             # make the test certificates if they are missing

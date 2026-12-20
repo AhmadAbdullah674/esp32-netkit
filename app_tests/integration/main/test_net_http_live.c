@@ -411,39 +411,32 @@ TEST_CASE("live: https with a warning before the server's certificate", "[live]"
     expect_fits_or_refused(LIVE_WARNING);
 }
 
-/* With CONFIG_MBEDTLS_DYNAMIC_BUFFER=y net_tls offers no cipher suites with
- * CBC (net_tls_dynamic.c says why), so it has none in common with this
- * server. Without the option the same request works: the refusal is the
- * kit's choice and nothing is wrong with the server. */
+/* Cipher suites with CBC make the longest records, and the server picks the
+ * one with SHA-384. The request works in every build. */
 TEST_CASE("live: https to a server that knows only CBC cipher suites", "[live]")
 {
     char url[96], body[64];
     live_need_tls();
     live_url(url, sizeof(url), "https", LIVE_CBC_ONLY, "/hello");
-    int n = http_get(url, body, sizeof(body), NULL);
-#if CONFIG_MBEDTLS_DYNAMIC_BUFFER
-    TEST_ASSERT_EQUAL_MESSAGE(HTTP_ERROR, n, "connected with a cipher suite that net_tls should not offer");
-    TEST_ASSERT_EQUAL_STRING("the server refused the TLS handshake; it may need a CBC cipher suite, "
-                             "which net_tls leaves out with CONFIG_MBEDTLS_DYNAMIC_BUFFER", net_last_error());
-#else
-    TEST_ASSERT_GREATER_THAN_MESSAGE(0, n, net_last_error());
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, http_get(url, body, sizeof(body), NULL), net_last_error());
     TEST_ASSERT_EQUAL_STRING("hello from the test server\n", body);
-#endif
     TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
     TEST_ASSERT_EQUAL(0, net_tls_open_count());
 }
 
 /* One bit of the reply is wrong when it arrives. The record's checksum
- * shows that, and mbedTLS tells the server so before it gives up. With
- * CONFIG_MBEDTLS_DYNAMIC_BUFFER=y that message is 2 bytes longer than
- * ESP-IDF's send buffer; they fall into what the heap adds to the block
- * (net_tls_dynamic.c), so this test is not for a build in which the heap
- * checks the bytes behind each block (CONFIG_HEAP_POISONING_LIGHT). */
-TEST_CASE("live: https with a damaged TLS record ends that connection and nothing else", "[live]")
+ * shows that, and mbedTLS tells the server so, with an alert, before it
+ * gives up. With CONFIG_MBEDTLS_DYNAMIC_BUFFER=y the alert is written into
+ * the buffer that ESP-IDF keeps between sends. Before the kit's patch
+ * (tools/patches/) that buffer had 37 bytes, and the alert has 39 with GCM
+ * and 93 with CBC and SHA-384. "./run.sh integration stress" builds with
+ * CONFIG_HEAP_POISONING_LIGHT=y, so the heap stops the program if a single
+ * byte is written behind a block. */
+static void expect_damage_noticed(int port)
 {
     char url[96], body[64];
     live_need_tls();
-    live_url(url, sizeof(url), "https", LIVE_DAMAGED, "/hello");
+    live_url(url, sizeof(url), "https", port, "/hello");
     TEST_ASSERT_EQUAL_MESSAGE(HTTP_ERROR, http_get(url, body, sizeof(body), NULL),
                               "took a reply whose checksum is wrong");
 #if !CONFIG_NET_HTTP_IMPL_ESPRESSIF
@@ -457,6 +450,16 @@ TEST_CASE("live: https with a damaged TLS record ends that connection and nothin
     TEST_ASSERT_EQUAL_STRING("hello from the test server\n", body);
     TEST_ASSERT_TRUE_MESSAGE(heap_caps_check_integrity_all(true), "the heap is damaged");
     TEST_ASSERT_EQUAL(0, net_tls_open_count());
+}
+
+TEST_CASE("live: https with a damaged TLS record ends that connection and nothing else", "[live]")
+{
+    expect_damage_noticed(LIVE_DAMAGED);
+}
+
+TEST_CASE("live: https with a damaged TLS record and a CBC cipher suite", "[live]")
+{
+    expect_damage_noticed(LIVE_CBC_DAMAGED);
 }
 
 TEST_CASE("live: https refuses a certificate from an unknown issuer", "[live]")

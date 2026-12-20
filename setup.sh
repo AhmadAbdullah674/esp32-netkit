@@ -7,6 +7,10 @@
 #   ./setup.sh              install ESP-IDF and the esp32 toolchain, fetch the
 #                           third-party code, make the tools' Python environment
 #   ./setup.sh esp32,esp32s3   install toolchains for several chips
+#   ./setup.sh apply-patch  only apply the kit's corrections to ESP-IDF
+#                           (tools/patches/*.patch); the full setup does it too.
+#                           With IDF_PATH set, that ESP-IDF is patched and not
+#                           the one in esp-idf/.
 #
 # Safe to run again: finished steps are skipped.
 # Works with bash 3.2 (macOS default).
@@ -38,6 +42,36 @@ TOOLS_BIN="$ROOT/.tools/bin"
 
 say()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+# Apply every tools/patches/*.patch to the ESP-IDF in $1. They are
+# corrections that the pinned version does not have yet; each file says in
+# its first lines what it is for. A patch that is in already is skipped, so
+# this can run any number of times. One that does not fit stops the script:
+# the builds that need it would otherwise go on without it.
+apply_patches() {
+    idf="$1"
+    for patch in "$ROOT"/tools/patches/*.patch; do
+        [ -e "$patch" ] || continue
+        name="$(basename "$patch")"
+        if git -C "$idf" apply --reverse --check "$patch" 2>/dev/null; then
+            echo "Already applied: $name"
+        elif git -C "$idf" apply --check "$patch" 2>/dev/null; then
+            git -C "$idf" apply "$patch"
+            echo "Applied: $name"
+        else
+            fail "tools/patches/$name does not fit the ESP-IDF in $idf.
+It was written for $IDF_VERSION. If that code has changed, the patch may not be needed any more: see the first lines of the file."
+        fi
+    done
+}
+
+if [ "${1:-}" = "apply-patch" ]; then
+    idf="${IDF_PATH:-$IDF_DIR}"
+    [ -d "$idf/.git" ] || fail "No ESP-IDF in $idf. Run ./setup.sh first."
+    say "Applying the patches in tools/patches/ to $idf"
+    apply_patches "$idf"
+    exit 0
+fi
 
 case "$ROOT" in
     *" "*) fail "The repo path contains a space ($ROOT). ESP-IDF does not support that; move the repo." ;;
@@ -143,6 +177,9 @@ else
     say "Cloning ESP-IDF $IDF_VERSION into esp-idf/ (about 2 GB with submodules)"
     git clone -b "$IDF_VERSION" --depth 1 --recursive --shallow-submodules "$IDF_REPO" "$IDF_DIR"
 fi
+
+say "Applying the patches in tools/patches/ to esp-idf/"
+apply_patches "$IDF_DIR"
 
 say "Installing toolchains for: $TARGETS (stored in ~/.espressif)"
 "$IDF_DIR/install.sh" "$TARGETS"

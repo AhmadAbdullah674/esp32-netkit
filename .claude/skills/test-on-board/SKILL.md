@@ -39,7 +39,8 @@ description: Build, flash and run the on-device tests on an attached ESP32, read
    | a new file's tests do not appear | the file is missing from `SRCS` in `main/CMakeLists.txt` |
    | a changed default has no effect | `./run.sh app_tests clean`, then build again |
    | `ERROR: TLS check failed` at the end of a build | the build has `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y` and code other than `net_tls` that opens TLS sessions; the message names it and the two ways out. Do not work around the check (`docs/networking.md`) |
-   | `a TLS record does not fit its buffer` or `it may need a CBC cipher suite` in a stress run | what `net_tls` answers with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`; four live tests expect it, see `docs/testing.md` |
+   | `a TLS record does not fit its buffer` in a stress run | what `net_tls` answers with `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`; two live tests expect it, see `docs/testing.md` |
+   | `CORRUPT HEAP` in a stress run | something wrote past a heap block; the stress build checks that (`tools/sdkconfig.heap_check`). If it follows a TLS error, see whether `./setup.sh apply-patch` says `Already applied` |
 
    `docs/testing.md` lists results that are known to be unreliable. Repeat a run to see whether a failure is stable, and report both runs. Do not weaken a test to make it pass.
 

@@ -14,6 +14,7 @@
 #   4. tools/sdkconfig.debug                  (only with -D KIT_DEBUG=1, see run.sh debug)
 #   5. tools/sdkconfig.espressif              (only with -D KIT_ESPRESSIF=1, see run.sh integration)
 #   6. tools/sdkconfig.many_tls               (only with -D KIT_MANY_TLS=1, see run.sh integration)
+#   7. tools/sdkconfig.heap_check             (only with -D KIT_HEAP_CHECK=1, see run.sh integration)
 # Later files win. Defaults only apply when sdkconfig is created: after
 # changing them, delete the app's sdkconfig (./run.sh <app> clean).
 #
@@ -94,6 +95,9 @@ if(KIT_ESPRESSIF)
 endif()
 if(KIT_MANY_TLS)
     list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.many_tls")
+endif()
+if(KIT_HEAP_CHECK)
+    list(APPEND _kit_defaults "${KIT_ROOT}/tools/sdkconfig.heap_check")
 endif()
 
 set(SDKCONFIG_DEFAULTS "${_kit_defaults}")

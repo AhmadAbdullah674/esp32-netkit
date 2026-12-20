@@ -269,11 +269,12 @@ case "$CMD" in
         # "espressif": the same tests with Espressif's implementations behind the
         # kit's calls (tools/sdkconfig.espressif), built into build_espressif/.
         # "stress": with the settings for many TLS connections
-        # (tools/sdkconfig.many_tls), which the stress tests need.
+        # (tools/sdkconfig.many_tls), which the stress tests need, and with a
+        # heap that notices writes past a block (tools/sdkconfig.heap_check).
         case "${1:-}" in
             '') ;;
             espressif) use_build espressif -D KIT_ESPRESSIF=1 ;;
-            stress)    use_build stress -D KIT_MANY_TLS=1 ;;
+            stress)    use_build stress -D KIT_MANY_TLS=1 -D KIT_HEAP_CHECK=1 ;;
             tls-check)
                 # A test of the build, without the board. With the settings for
                 # many TLS connections only net_tls may open TLS sessions, and

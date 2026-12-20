@@ -127,7 +127,7 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 | `13_ws_h2` | 981 KB |
 | `camera_streamer` | 924 KB |
 | `app_tests` | 965 KB (84 tests) |
-| `app_tests/integration` | 1079 KB (71 tests); 1085 KB with the settings in `tools/sdkconfig.many_tls` |
+| `app_tests/integration` | 1079 KB (72 tests); 1086 KB with the settings of `./run.sh integration stress` |
 | `app_tests/internet` | 914 KB |
 
 For the second board, `BOARD=esp32s3_devkitc`, the same builds are 12 to 14 KB larger: `app_tests` 978 KB, `app_tests/integration` 1091 KB, `app_tests/internet` 927 KB, `08_http_server` 914 KB, `13_ws_h2` 994 KB, `camera_streamer` 937 KB.

@@ -22,6 +22,20 @@ function(kit_tls_check)
     if(NOT CONFIG_MBEDTLS_DYNAMIC_BUFFER)
         return()
     endif()
+    # The option has a second fault, which is corrected in ESP-IDF itself
+    # (tools/patches/esp-idf-mbedtls-dynamic-send-buffer.patch). Without the
+    # patch there is no build.
+    idf_build_get_property(idf_path IDF_PATH)
+    set(patched_file "${idf_path}/components/mbedtls/port/dynamic/esp_mbedtls_dynamic_impl.c")
+    # Look again whenever that file changes, not only when a CMake file does.
+    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patched_file}")
+    file(STRINGS "${patched_file}" patched REGEX "define TX_IDLE_ALERT_MAX")
+    if(NOT patched)
+        message(FATAL_ERROR
+            "CONFIG_MBEDTLS_DYNAMIC_BUFFER=y, but the ESP-IDF in ${idf_path} does not have the kit's "
+            "patch for that option, and without it TLS connections can write past their send buffer. "
+            "Run ./setup.sh apply-patch, or switch the option off.")
+    endif()
     idf_build_get_property(elf EXECUTABLE)
     if(NOT TARGET "${elf}")
         message(FATAL_ERROR

@@ -165,8 +165,8 @@ The tests run on the ESP32; there is no build for the computer.
 | Command | Tests | Needs |
 |---|---|---|
 | `./run.sh app_tests test` | 84; client and server are both on the board | the board (without stored Wi-Fi credentials, the Wi-Fi tests are skipped) |
-| `./run.sh integration` | 69, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
-| `./run.sh integration stress` | 71: the same and 2 stress tests, 3 HTTPS and 3 WSS connections at once | the same |
+| `./run.sh integration` | 70, the board against test servers on your computer; one of them has your computer check the board's server | the board and the computer on the same network |
+| `./run.sh integration stress` | 72: the same and 2 stress tests, 3 HTTPS and 3 WSS connections at once | the same |
 | `./run.sh internet` | 2, HTTPS requests to public web sites | internet access |
 
 Each command exits with 0 when everything passed. See [docs/testing.md](docs/testing.md).

@@ -36,37 +36,9 @@ bool net_tls_dynamic_fits(const mbedtls_ssl_context *ssl, const unsigned char *b
     return at < from || at > to || len <= to - at;
 }
 
-/* Why no cipher suites with CBC: after each send, ESP-IDF replaces the send
- * buffer by one of 37 bytes (TX_IDLE_BUFFER_SIZE in its
- * port/dynamic/esp_mbedtls_dynamic_impl.c). That is room for the header of
- * a record, but mbedTLS also writes its alerts into it, the error messages
- * to the other side. An encrypted alert takes
- *     13 + 16 + 64 = 93 bytes with CBC and SHA-384, 77 with SHA-256,
- *     13 + 8 + 2 + 16 = 39 bytes with GCM.
- * With CBC, that is up to 56 bytes past the end of the heap block. The two
- * bytes of GCM fall into what the heap adds to round the block up to whole
- * words; only its checker notices them (CONFIG_HEAP_POISONING_LIGHT=y, as in
- * tools/sdkconfig.debug), and then stops the program.
- *
- * The correction would be a TX_IDLE_BUFFER_SIZE of at least 93. v6.0 to
- * v6.0.3, v6.1.1 and v6.2-beta1 do not have it, and the kit does not patch
- * ESP-IDF. Look at that line again whenever IDF_VERSION in setup.sh changes:
- * once it is large enough, the functions below are not needed any more. */
-static int s_suites[48];        /* ends with 0 */
-
-/* At start-up, so that no two tasks can do it at the same time. */
-__attribute__((constructor)) static void choose_suites(void)
-{
-    size_t n = 0;
-    for (const int *id = mbedtls_ssl_list_ciphersuites(); *id != 0; id++) {
-        if (n + 1 < sizeof(s_suites) / sizeof(s_suites[0]) &&
-            strstr(mbedtls_ssl_get_ciphersuite_name(*id), "-CBC-") == NULL) {
-            s_suites[n++] = *id;
-        }
-    }
-}
-
-const int *net_tls_dynamic_suites(void)
-{
-    return s_suites;
-}
+/* The option had a second fault, in the send buffer that ESP-IDF keeps
+ * between records: 37 bytes, into which mbedTLS writes alerts of up to 93.
+ * That one is corrected in ESP-IDF itself, by
+ * tools/patches/esp-idf-mbedtls-dynamic-send-buffer.patch, which setup.sh
+ * applies. A build with the option stops if the patch is missing
+ * (tools/kit_tls_check.cmake). */

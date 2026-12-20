@@ -14,5 +14,7 @@
 # the option has a security hole that net_tls closes
 # (components/net_tls/net_tls_dynamic.c). A build with this option checks
 # that and stops if anything but net_tls opens TLS connections
-# (tools/kit_tls_check.cmake).
+# (tools/kit_tls_check.cmake). It also stops if ESP-IDF does not have the
+# kit's patch for a second fault of the option (tools/patches/); setup.sh
+# applies it, and so does "./setup.sh apply-patch".
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
