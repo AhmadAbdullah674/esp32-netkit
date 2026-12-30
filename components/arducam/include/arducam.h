@@ -258,6 +258,54 @@ typedef enum {
  */
 bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height);
 
+/* ---- Exposure, gain and white balance ---------------------------------- */
+
+typedef enum {
+    ARDUCAM_AWB_AUTO,       /* the sensor balances the colours itself */
+    ARDUCAM_AWB_SUNNY,      /* fixed colour gains for these kinds of light */
+    ARDUCAM_AWB_CLOUDY,
+    ARDUCAM_AWB_OFFICE,
+    ARDUCAM_AWB_HOME,
+} arducam_awb_t;
+
+/*
+ * Limits for the sensor's own control of exposure, gain and white
+ * balance. The sensor does the control; nothing is computed here.
+ */
+typedef struct {
+    int8_t ae_level;        /* brightness the exposure aims for: -2 (dark) to 2 (bright) */
+    uint8_t gain_max;       /* highest gain: 2, 4, 8, 16, 32, 64 or 128. Lower: less noise,
+                               and a darker picture when the light does not suffice */
+    uint8_t slow;           /* 1, 2 or 4: the sensor's clock divided by this once more. The
+                               longest exposure gets that many times longer, so less gain is
+                               needed, and the sensor sends that many times fewer pictures.
+                               The clock is never divided by more than 4 in all, so this
+                               has less or no effect on pictures wider than 160 */
+    uint8_t awb;            /* arducam_awb_t */
+} arducam_tune_t;
+
+/* What the sensor does when arducam_set_tune() is never called. */
+#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO }
+
+/*
+ * Set the limits. They take effect at once if the sensor is set up, and
+ * are written again by every later arducam_set_mode(). False if a value
+ * is not allowed or the sensor did not answer.
+ */
+bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune);
+
+/* What the sensor's control has arrived at. */
+typedef struct {
+    uint16_t gain_x16;      /* the gain in use, times 16: 16 means 1 */
+    uint16_t exposure;      /* the exposure in use, in lines of the sensor */
+    uint8_t luma;           /* mean brightness as the sensor measures it, 0 to 255 */
+    uint8_t clock_div;      /* what the sensor's clock is divided by: 1, 2 or 4 */
+} arducam_status_t;
+
+/* Read them. A gain at gain_max means the scene is too dark for the
+ * limits: raise `slow` or add light. False if the sensor did not answer. */
+bool arducam_get_status(arducam_t *cam, arducam_status_t *status);
+
 /*
  * Replace the picture by eight vertical colour bars made in the sensor,
  * or return to the real picture. Call it after arducam_set_mode().

@@ -34,7 +34,7 @@
  *   shifted by a few counts: the sensor's row noise, which its gain
  *   amplifies. In a clip of 118 pictures there were 13 such rows a
  *   picture at a mean brightness of 122 and 42 at 92. Not a fault of the
- *   buses. Settings for exposure and gain are not written yet.
+ *   buses. arducam_set_tune() is the cure: see apply_tune().
  */
 #include "arducam.h"
 
@@ -96,6 +96,14 @@
 #define OV_CLKRC            0x11            /* sensor bank; divides the sensor's clock */
 #define OV_R_BYPASS         0x05            /* DSP bank; 1 takes the DSP out of the path */
 #define OV_R_DVP_SP         0xD3            /* DSP bank; divides the pixel clock */
+#define OV_GAIN             0x00            /* sensor bank; the gain in use */
+#define OV_REG04            0x04            /* sensor bank; bits 1:0 are the lowest of the exposure */
+#define OV_AEC              0x10            /* sensor bank; bits 9:2 of the exposure */
+#define OV_COM9             0x14            /* sensor bank; bits 7:5 are the highest gain allowed */
+#define OV_YAVG             0x2F            /* sensor bank; mean brightness as the sensor sees it */
+#define OV_REG45            0x45            /* sensor bank; bits 5:0 are bits 15:10 of the exposure */
+#define OV_AWB_CTRL         0xC7            /* DSP bank; bit 6 takes the colour gains from 0xCC to 0xCE */
+#define OV_AWB_MANUAL       0x40
 
 /*
  * How fast the sensor sends its bytes to the ArduChip.
@@ -143,6 +151,10 @@ static const yuyv_clock_t YUYV_CLOCK[] = {
 /* JPEG: the sensor's clock is not divided. */
 #define JPEG_CLKRC          0x00
 
+/* The largest divider of the sensor's clock that is used: see above for
+ * what happened at 8. */
+#define CLOCK_DIV_MAX       4
+
 /* The ArduChip's timing register. Bit 1 is the level of VSYNC and bit 3
  * the edge of the pixel clock. Found on the board (ArduChip revision
  * 0x73): with bit 1 set, the chip stores the gap between two pictures
@@ -173,6 +185,12 @@ struct arducam {
     uint32_t spi_hz;
     int spi_mode;
     int bank;               /* the selected register set, -1 if not known */
+    arducam_tune_t tune;    /* written again after every arducam_set_mode() */
+    bool mode_set;          /* the sensor has been set up */
+    bool yuyv;              /* the format it was set up for */
+    uint8_t base_div;       /* divider of the sensor's clock that the size needs */
+    uint8_t base_pclk;      /* pixel clock divider that goes with it */
+    uint8_t clock_div;      /* divider in use */
     uint8_t test_and;       /* all answers of the last chip check, ANDed */
     uint8_t test_or;        /* and ORed */
 };
@@ -464,6 +482,7 @@ arducam_t *arducam_open(const arducam_config_t *config)
     }
     cam->cfg = *config;
     cam->bank = -1;
+    cam->tune = (arducam_tune_t)ARDUCAM_TUNE_DEFAULT;
     if (cam->cfg.spi_hz == 0) {
         cam->cfg.spi_hz = ARDUCAM_SPI_DEFAULT_HZ;
     }
@@ -657,6 +676,73 @@ static bool sensor_table(arducam_t *cam, const uint8_t (*table)[2], int len)
     return true;
 }
 
+/* ---- Exposure, gain and white balance ----------------------------------- */
+
+/* The value of COM9 bits 7:5 for a highest gain, or -1. */
+static int gain_code(int gain_max)
+{
+    for (int code = 0; code < 7; code++) {
+        if (gain_max == 2 << code) {
+            return code;
+        }
+    }
+    return -1;
+}
+
+/* The clock dividers for the size that was set up and the tune's `slow`.
+ * For YUYV the two dividers always multiply to 8, which keeps the pixel
+ * clock where no wrong bytes were counted (YUYV_CLOCK). */
+static void tune_clock(arducam_t *cam, uint8_t *clkrc, uint8_t *pclk)
+{
+    int div = cam->base_div * cam->tune.slow;
+    if (div > CLOCK_DIV_MAX) {
+        div = cam->base_div > CLOCK_DIV_MAX ? cam->base_div : CLOCK_DIV_MAX;
+    }
+    cam->clock_div = (uint8_t)div;
+    *clkrc = (uint8_t)(div - 1);
+    *pclk = cam->yuyv ? (uint8_t)(8 / div) : cam->base_pclk;
+}
+
+/*
+ * The sensor finds exposure, gain and white balance by itself; this only
+ * sets its limits. The cure for the tinted rows of dim light is less gain:
+ * a lower limit for it (the picture then gets darker instead of striped),
+ * and a slower sensor clock, which makes each line and so the longest
+ * exposure longer. The values for brightness and white balance are those
+ * of esp32-camera.
+ */
+static bool apply_tune(arducam_t *cam)
+{
+    const arducam_tune_t *t = &cam->tune;
+    const uint8_t *ae = ae_levels_regs[t->ae_level + 3];
+    uint8_t com9, awb;
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_COM9, &com9) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM9,
+                              (uint8_t)((com9 & 0x1F) | (gain_code(t->gain_max) << 5)))) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, ae_levels_regs[0][i], ae[i])) {
+            return false;
+        }
+    }
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, &awb)) {
+        return false;
+    }
+    if (t->awb == ARDUCAM_AWB_AUTO) {
+        return arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, (uint8_t)(awb & ~OV_AWB_MANUAL));
+    }
+    if (!arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, (uint8_t)(awb | OV_AWB_MANUAL))) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (!arducam_sensor_write(cam, ARDUCAM_BANK_DSP, wb_modes_regs[0][i], wb_modes_regs[t->awb][i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height)
 {
     if (format != ARDUCAM_FORMAT_YUYV && format != ARDUCAM_FORMAT_JPEG) {
@@ -722,6 +808,12 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
         {0x5C, (uint8_t)(((h >> 6) & 0x04) | ((w >> 8) & 0x03))},
     };
 
+    cam->mode_set = false;
+    cam->yuyv = format == ARDUCAM_FORMAT_YUYV;
+    cam->base_div = (uint8_t)(clkrc + 1);
+    cam->base_pclk = pclk;
+    tune_clock(cam, &clkrc, &pclk);
+
     cam->bank = -1;
     if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, OV_COM7_RESET)) {
         return false;
@@ -745,7 +837,54 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
         return false;
     }
     osal_sleep_ms(10);
-    return arducam_chip_write(cam, ARDUCAM_REG_TIMING, TIMING_VSYNC);
+    if (!apply_tune(cam) || !arducam_chip_write(cam, ARDUCAM_REG_TIMING, TIMING_VSYNC)) {
+        return false;
+    }
+    cam->mode_set = true;
+    return true;
+}
+
+bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
+{
+    if (tune->ae_level < -2 || tune->ae_level > 2 || gain_code(tune->gain_max) < 0 ||
+        (tune->slow != 1 && tune->slow != 2 && tune->slow != 4) || tune->awb > ARDUCAM_AWB_HOME) {
+        set_error("tune: the brightness must be -2 to 2, the highest gain 2, 4, 8, 16, 32, 64 or 128, "
+                  "slow 1, 2 or 4, and the white balance one of ARDUCAM_AWB_...");
+        return false;
+    }
+    cam->tune = *tune;
+    if (!cam->mode_set) {
+        return true;            /* arducam_set_mode() writes it */
+    }
+    uint8_t clkrc, pclk;
+    tune_clock(cam, &clkrc, &pclk);
+    return arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_CLKRC, clkrc) &&
+           arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_DVP_SP, pclk) &&
+           apply_tune(cam);
+}
+
+bool arducam_get_status(arducam_t *cam, arducam_status_t *status)
+{
+    uint8_t gain, aec, reg04, reg45, yavg;
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_GAIN, &gain) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_AEC, &aec) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_REG04, &reg04) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_REG45, &reg45) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_YAVG, &yavg)) {
+        return false;
+    }
+    /* Each of the top four bits doubles; the low four add sixteenths. */
+    unsigned g = 16u + (gain & 0x0Fu);
+    for (int bit = 4; bit < 8; bit++) {
+        if ((gain >> bit) & 1) {
+            g *= 2;
+        }
+    }
+    status->gain_x16 = (uint16_t)g;
+    status->exposure = (uint16_t)(((reg45 & 0x3Fu) << 10) | ((unsigned)aec << 2) | (reg04 & 0x03u));
+    status->luma = yavg;
+    status->clock_div = cam->clock_div;
+    return true;
 }
 
 bool arducam_test_pattern(arducam_t *cam, bool on)

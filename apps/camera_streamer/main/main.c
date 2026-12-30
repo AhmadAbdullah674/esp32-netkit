@@ -111,6 +111,30 @@ static arducam_t *open_camera(void)
         arducam_close(cam);
         return NULL;
     }
+    /* Limits for the sensor's exposure, gain and white balance. The
+     * defaults trade pictures a second, of which the sensor makes more
+     * than Wi-Fi carries, for less noise in dim light. */
+    static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home" };
+    char wb[8] = "auto";
+    arducam_tune_t tune = {
+        .ae_level = (int8_t)storage_kv_get_int("cam.ae", 0),
+        .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 4),
+        .slow = (uint8_t)storage_kv_get_int("cam.slow", 2),
+        .awb = ARDUCAM_AWB_AUTO,
+    };
+    storage_kv_get("cam.wb", wb, sizeof(wb));
+    for (int i = 0; i < (int)(sizeof(WB) / sizeof(WB[0])); i++) {
+        if (strcmp(wb, WB[i]) == 0) {
+            tune.awb = (uint8_t)i;
+        }
+    }
+    if (!arducam_set_tune(cam, &tune)) {
+        printf("camera: cam.ae, cam.gain, cam.slow or cam.wb is not usable, the sensor's defaults stay: %s\n",
+               arducam_last_error());
+    } else {
+        printf("camera: brightness %d, gain up to %d, clock slowed %d times, white balance %s\n",
+               tune.ae_level, tune.gain_max, tune.slow, WB[tune.awb]);
+    }
     return cam;
 }
 
