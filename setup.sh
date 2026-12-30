@@ -23,11 +23,13 @@ IDF_REPO="https://github.com/espressif/esp-idf.git"
 # and the word "submodules" if its git submodules are needed too.
 # An ESP-IDF component (littlefs) is also named in KIT_THIRD_PARTY in
 # tools/kit.cmake; a plain C library (nghttp2, nanopb) has a folder in
-# components/ that says how to build it.
+# components/ that says how to build it. Of esp32-camera only the OV2640
+# register tables are used, by components/arducam.
 THIRD_PARTY="
 littlefs v1.23.4 https://github.com/joltwallet/esp_littlefs.git submodules
 nghttp2 v1.71.0 https://github.com/nghttp2/nghttp2.git
 nanopb nanopb-0.4.9.3 https://github.com/nanopb/nanopb.git
+esp32-camera v2.2.0 https://github.com/espressif/esp32-camera.git
 "
 # Python packages for nanopb's generator (apps with .proto files) and for the
 # HTTP/2 and gRPC test servers in tools/. They go into .tools/kit_env.

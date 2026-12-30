@@ -25,8 +25,25 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "osal.h"
-#include "ov2640_tables.h"
 #include "sdkconfig.h"
+
+/* The OV2640's tables of register values are read from Espressif's
+ * esp32-camera in third_party/ (the version is pinned in setup.sh); none
+ * of its code is built. Its tables ask for a place in RAM, which is
+ * switched off here, so they stay in flash. This is the last include,
+ * because its short register names (TEST, RESET, GAIN) must not reach
+ * other headers. */
+#include "esp_attr.h"
+#undef DRAM_ATTR
+#define DRAM_ATTR
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#include "ov2640_settings.h"
+#pragma GCC diagnostic pop
+
+#define TABLE_LEN(t)        ((int)(sizeof(t) / sizeof((t)[0])))
+/* A table of esp32-camera, without the { 0, 0 } that ends it. */
+#define ESP_TABLE_LEN(t)    (TABLE_LEN(t) - 1)
 
 /* The most bytes in one SPI transfer. A longer FIFO read is sent as
  * several transfers with chip select held low. */
@@ -582,18 +599,18 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
     int mode_len, max_x, max_y;
     uint8_t pclk = 8;
     if (width <= 400 && height <= 296) {
-        mode = ov2640_to_cif;
-        mode_len = TABLE_LEN(ov2640_to_cif);
+        mode = ov2640_settings_to_cif;
+        mode_len = ESP_TABLE_LEN(ov2640_settings_to_cif);
         max_x = 400;
         max_y = 296;
     } else if (width <= 800) {
-        mode = ov2640_to_svga;
-        mode_len = TABLE_LEN(ov2640_to_svga);
+        mode = ov2640_settings_to_svga;
+        mode_len = ESP_TABLE_LEN(ov2640_settings_to_svga);
         max_x = 800;
         max_y = 600;
     } else {
-        mode = ov2640_to_uxga;
-        mode_len = TABLE_LEN(ov2640_to_uxga);
+        mode = ov2640_settings_to_uxga;
+        mode_len = ESP_TABLE_LEN(ov2640_settings_to_uxga);
         max_x = 1600;
         max_y = 1200;
         pclk = 12;
@@ -624,7 +641,7 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
     }
     cam->bank = -1;
     osal_sleep_ms(50);
-    if (!sensor_table(cam, ov2640_base, TABLE_LEN(ov2640_base)) ||
+    if (!sensor_table(cam, ov2640_settings_cif, ESP_TABLE_LEN(ov2640_settings_cif)) ||
         !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_BYPASS, 0x01) ||
         !sensor_table(cam, mode, mode_len) ||
         !sensor_table(cam, window, TABLE_LEN(window)) ||
@@ -635,8 +652,8 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
     }
     osal_sleep_ms(10);
     bool ok = format == ARDUCAM_FORMAT_JPEG
-        ? sensor_table(cam, ov2640_jpeg, TABLE_LEN(ov2640_jpeg))
-        : sensor_table(cam, ov2640_yuv422, TABLE_LEN(ov2640_yuv422));
+        ? sensor_table(cam, ov2640_settings_jpeg3, ESP_TABLE_LEN(ov2640_settings_jpeg3))
+        : sensor_table(cam, ov2640_settings_yuv422, ESP_TABLE_LEN(ov2640_settings_yuv422));
     if (!ok) {
         return false;
     }
