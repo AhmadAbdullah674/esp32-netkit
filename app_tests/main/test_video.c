@@ -637,7 +637,7 @@ TEST_CASE("frame_src: test pattern keeps its rate and moves between frames", "[v
     free(b);
 
     TEST_ASSERT_NULL(frame_src_synth(W + 1, H, 5));         /* odd width */
-    TEST_ASSERT_NULL(frame_src_camera());                   /* no driver yet */
+    TEST_ASSERT_NULL(frame_src_camera(NULL, 160, 120, 5));  /* no camera given */
     TEST_ASSERT_NOT_EQUAL(0, strlen(frame_src_last_error()));
     TEST_ASSERT_NULL(frame_src_http("ftp://example"));
 }

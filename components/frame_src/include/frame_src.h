@@ -10,7 +10,7 @@
  *     frame_src_synth()    a moving test pattern made on this device
  *     frame_src_http()     frames fetched from a computer on the network
  *                          (tools/frame_server.py, which runs ffmpeg)
- *     frame_src_camera()   the camera - not written yet, see camera/README.md
+ *     frame_src_camera()   an Arducam Mini 2MP Plus camera (arducam.h)
  *
  * Using one:
  *
@@ -84,8 +84,17 @@ frame_src_t *frame_src_synth(int width, int height, int fps);
 /* Frames from tools/frame_server.py. url: "http://192.168.1.20:8090". */
 frame_src_t *frame_src_http(const char *url);
 
-/* The camera. Returns NULL until the driver is written. */
-frame_src_t *frame_src_camera(void);
+/*
+ * Pictures from an Arducam Mini 2MP Plus. cam: a camera the caller has
+ * opened with arducam_open() (arducam.h); it stays the caller's, and
+ * nothing else may use it while the source is open. The size must have
+ * the shape 4:3 with a width divisible by 16, such as 160 x 120 or
+ * 320 x 240. fps, 1 to 30, is the most frames a second that are taken;
+ * a large picture gives fewer, because reading it takes its time.
+ * Returns NULL if the size or the rate is not allowed.
+ */
+struct arducam;
+frame_src_t *frame_src_camera(struct arducam *cam, int width, int height, int fps);
 
 #ifdef __cplusplus
 }
