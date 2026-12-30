@@ -88,9 +88,10 @@ frame_src_t *frame_src_http(const char *url);
  * Pictures from an Arducam Mini 2MP Plus. cam: a camera the caller has
  * opened with arducam_open() (arducam.h); it stays the caller's, and
  * nothing else may use it while the source is open. The size must have
- * the shape 4:3 with a width divisible by 16, such as 160 x 120 or
- * 320 x 240. fps, 1 to 30, is the most frames a second that are taken;
- * a large picture gives fewer, because reading it takes its time.
+ * the shape 4:3 with a width divisible by 16 and at most 640: 160 x 120,
+ * 320 x 240 or 640 x 480. fps, 1 to 30, is the most frames a second that
+ * are taken; a large picture gives fewer, because the camera sends it
+ * more slowly and reading it takes its time.
  * Returns NULL if the size or the rate is not allowed.
  */
 struct arducam;

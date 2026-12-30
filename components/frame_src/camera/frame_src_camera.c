@@ -99,8 +99,8 @@ frame_src_t *frame_src_camera(struct arducam *cam, int width, int height, int fp
         frame_src_set_error("camera: no camera given");
         return NULL;
     }
-    if (width < 64 || width > 1600 || width % 16 != 0 || width * 3 != height * 4 || fps < 1 || fps > 30) {
-        frame_src_set_error("camera: the size must be 4:3 with a width divisible by 16, the rate 1 to 30");
+    if (width < 64 || width > 640 || width % 16 != 0 || width * 3 != height * 4 || fps < 1 || fps > 30) {
+        frame_src_set_error("camera: the size must be 4:3 with a width divisible by 16 up to 640, the rate 1 to 30");
         return NULL;
     }
     camera_t *c = calloc(1, sizeof(*c));

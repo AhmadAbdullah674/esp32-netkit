@@ -190,9 +190,17 @@ typedef enum {
 /*
  * Reset the sensor and set it up for pictures of this size and format.
  * The size must have the shape 4:3, with a width divisible by 4, from
- * 64 x 48 to 1600 x 1200. Smaller pictures are the whole view scaled
- * down, not a cut-out. Takes about 0.3 s. The first pictures afterwards
- * are too dark or too bright, until the sensor has found the exposure.
+ * 64 x 48 to 1600 x 1200 for JPEG and to 640 x 480 for YUYV. Smaller
+ * pictures are the whole view scaled down, not a cut-out. Takes about
+ * 0.3 s. The first pictures afterwards are too dark or too bright, until
+ * the sensor has found the exposure.
+ *
+ * The sensor sends JPEG pictures at up to about 60 a second. For YUYV it
+ * is slowed down, more for larger pictures, because the camera board
+ * stores wrong bytes when they come too fast: 63 pictures a second at
+ * 160 x 120, 31 at 320 x 240 and 8 at 640 x 480, as measured; other
+ * widths get the rate of the next larger one of these.
+ *
  * False if the size is not allowed or the sensor did not answer.
  */
 bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height);

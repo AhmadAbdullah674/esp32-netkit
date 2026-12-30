@@ -74,9 +74,39 @@
 #define OV_R_BYPASS         0x05            /* DSP bank; 1 takes the DSP out of the path */
 #define OV_R_DVP_SP         0xD3            /* DSP bank; divides the pixel clock */
 
-/* The sensor's clock is not divided: the ArduChip stores pixels as fast
- * as the sensor sends them, so the picture rate is the highest there is. */
-#define SENSOR_CLKRC        0x00
+/*
+ * How fast the sensor sends its bytes to the ArduChip.
+ *
+ * Found on the board (ArduChip revision 0x73): when the pixel clock is
+ * faster than an eighth of the sensor's clock, the ArduChip takes the top
+ * bit (D7) of some bytes from the byte before. With the pixel divider on
+ * "automatic" (bit 7 of R_DVP_SP), 0.35 % of the bytes of a 160 x 120
+ * picture of colour bars were wrong and 4 % at 640 x 480. A larger
+ * picture has more bytes in each line, so its pixel clock can only be
+ * slow enough if the whole sensor runs slower, which costs pictures a
+ * second. Neither the sensor's other clock edge (COM10 bit 4) nor its
+ * output drive (COM2) removed the errors.
+ *
+ * Each row was counted on six pictures of colour bars without a wrong
+ * top bit; the rates were measured in the same run. clkrc is the divider
+ * of the sensor's clock minus one. JPEG is not in the table: its bytes
+ * are few, and the pixel divider of 8 it has always used is slow enough.
+ */
+typedef struct {
+    int max_width;          /* for pictures up to this width */
+    uint8_t clkrc;          /* OV_CLKRC */
+    uint8_t dvp_sp;         /* OV_R_DVP_SP */
+} yuyv_clock_t;
+
+static const yuyv_clock_t YUYV_CLOCK[] = {
+    { 160, 0x00, 0x08 },    /* 160 x 120: 63 pictures a second */
+    { 320, 0x01, 0x04 },    /* 320 x 240: 31 */
+    { 640, 0x03, 0x02 },    /* 640 x 480: 8 */
+};
+#define YUYV_MAX_WIDTH      640
+
+/* JPEG: the sensor's clock is not divided. */
+#define JPEG_CLKRC          0x00
 
 /* The ArduChip's timing register. Bit 1 is the level of VSYNC and bit 3
  * the edge of the pixel clock. Found on the board (ArduChip revision
@@ -600,6 +630,11 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
                   width, height);
         return false;
     }
+    if (format == ARDUCAM_FORMAT_YUYV && width > YUYV_MAX_WIDTH) {
+        set_error("%d x %d is too large for YUYV: no clock was found at which pictures wider than %d "
+                  "arrive without wrong bytes. Use JPEG", width, height, YUYV_MAX_WIDTH);
+        return false;
+    }
 
     /* The smallest read-out of the sensor that still covers the picture:
      * the fewer pixels it reads, the more pictures a second it sends. */
@@ -623,8 +658,14 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
         max_y = 1200;
         pclk = 12;
     }
-    if (format != ARDUCAM_FORMAT_JPEG) {
-        pclk |= 0x80;           /* the DSP chooses the pixel clock */
+    uint8_t clkrc = JPEG_CLKRC;
+    if (format == ARDUCAM_FORMAT_YUYV) {
+        const yuyv_clock_t *clock = &YUYV_CLOCK[0];
+        while (width > clock->max_width) {
+            clock++;            /* ends at the last row: the width was checked above */
+        }
+        clkrc = clock->clkrc;
+        pclk = clock->dvp_sp;
     }
 
     /* The DSP scales the read-out down to the picture. Its registers
@@ -653,7 +694,7 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
         !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_BYPASS, 0x01) ||
         !sensor_table(cam, mode, mode_len) ||
         !sensor_table(cam, window, TABLE_LEN(window)) ||
-        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_CLKRC, SENSOR_CLKRC) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_CLKRC, clkrc) ||
         !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_DVP_SP, pclk) ||
         !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_BYPASS, 0x00)) {
         return false;
