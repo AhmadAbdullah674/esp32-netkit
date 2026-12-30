@@ -323,6 +323,8 @@ static const http_route_t routes_mjpeg[] = {
     { "GET", "/", page_index_mjpeg, NULL },
     { "GET", "/stream.mjpeg", cam_http_stream_handler, NULL },
     { "GET", "/snapshot.jpg", cam_http_picture_handler, NULL },
+    { "GET", "/cam", cam_http_tune_handler, NULL },
+    { "GET", "/reg", cam_http_reg_handler, NULL },
     { "GET", "/stats", page_stats_camera, NULL },
 };
 
@@ -330,6 +332,8 @@ static const http_route_t routes_raw[] = {
     { "GET", "/", page_index_raw, NULL },
     { "GET", "/stream.yuv", cam_http_stream_handler, NULL },
     { "GET", "/frame.yuv", cam_http_picture_handler, NULL },
+    { "GET", "/cam", cam_http_tune_handler, NULL },
+    { "GET", "/reg", cam_http_reg_handler, NULL },
     { "GET", "/stats", page_stats_camera, NULL },
 };
 
@@ -353,6 +357,8 @@ static bool start_camera_http(void)
         arducam_close(cam);
         return false;
     }
+    /* /reg lets a viewer write any register of the sensor: only on request. */
+    cam_http_lab(storage_kv_get_int("cam.lab", 0) != 0);
     s_source = jpeg ? "camera-mjpeg" : "camera-raw";
     make_raw_page();
     printf("video: camera, %s, %d x %d, at most %d pictures a second\n",

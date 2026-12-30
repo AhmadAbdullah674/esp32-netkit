@@ -12,6 +12,7 @@
 #include "cam_http.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "osal.h"
@@ -36,6 +37,7 @@ static uint32_t s_period_ms;
 static bool s_jpeg;                     /* else YUYV */
 static uint32_t s_raw_bytes;            /* length of every YUYV picture */
 static cam_http_stats_t s_stats;
+static bool s_lab;                      /* /reg is allowed */
 
 bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int height, int fps)
 {
@@ -59,12 +61,20 @@ bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int heig
  * reply. */
 static sent_t send_picture(http_req_t *req, bool part)
 {
-    char head[112];
+    char head[128];
     uint32_t bytes = 0;
     bool ok;
 
     if (!osal_mutex_lock(s_lock, LOCK_TIMEOUT_MS)) {
         return NO_PICTURE;
+    }
+    if (!part) {
+        /* What the sensor's control stood at, for whoever tunes it. */
+        arducam_status_t st = { 0 };
+        arducam_get_status(s_cam, &st);
+        snprintf(head, sizeof(head),
+                 "Cache-Control: no-store\r\nX-Cam: gain_x16=%u exposure=%u luma=%u clock_div=%u\r\n",
+                 st.gain_x16, st.exposure, st.luma, st.clock_div);
     }
     /* A YUYV picture of another length would shift every picture after
      * it in a stream that has nothing between its pictures. */
@@ -83,8 +93,7 @@ static sent_t send_picture(http_req_t *req, bool part)
                          (unsigned)bytes);
         ok = http_reply_write(req, head, (size_t)n);
     } else {
-        ok = http_reply_begin(req, 200, s_jpeg ? "image/jpeg" : "application/octet-stream",
-                              "Cache-Control: no-store\r\n", (long)bytes);
+        ok = http_reply_begin(req, 200, s_jpeg ? "image/jpeg" : "application/octet-stream", head, (long)bytes);
     }
     for (uint32_t left = bytes; ok && left > 0;) {
         uint32_t n = left < CHUNK ? left : CHUNK;
@@ -167,4 +176,88 @@ void cam_http_get_stats(cam_http_stats_t *stats)
     osal_mutex_lock(s_lock, OSAL_WAIT_FOREVER);
     *stats = s_stats;
     osal_mutex_unlock(s_lock);
+}
+
+/* ---- Tuning while it runs ----------------------------------------------- */
+
+void cam_http_lab(bool on)
+{
+    s_lab = on;
+}
+
+void cam_http_tune_handler(http_req_t *req, void *arg)
+{
+    static const char *const NAME[] = { "slow", "ae", "gain", "wb" };
+    char value[12], text[176];
+    arducam_tune_t tune;
+    arducam_status_t st = { 0 };
+    (void)arg;
+    if (s_cam == NULL || !osal_mutex_lock(s_lock, LOCK_TIMEOUT_MS)) {
+        http_reply_text(req, 503, "the camera is not running or busy\n");
+        return;
+    }
+    arducam_get_tune(s_cam, &tune);
+    int now[4] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb };
+    bool change = false, ok = true;
+    for (int i = 0; i < 4; i++) {
+        if (http_req_param(req, NAME[i], value, sizeof(value))) {
+            char *end;
+            long n = strtol(value, &end, 10);
+            ok = ok && end != value && *end == '\0' && n >= -128 && n <= 255;
+            now[i] = (int)n;
+            change = true;
+        }
+    }
+    if (ok && change) {
+        tune = (arducam_tune_t){ (int8_t)now[1], (uint8_t)now[2], (uint8_t)now[0], (uint8_t)now[3] };
+        ok = now[1] >= -2 && now[1] <= 2 && arducam_set_tune(s_cam, &tune);
+    }
+    if (!ok) {
+        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 4. %s\n",
+                 change ? arducam_last_error() : "");
+        osal_mutex_unlock(s_lock);
+        http_reply_text(req, 400, text);
+        return;
+    }
+    bool read = arducam_get_status(s_cam, &st);
+    osal_mutex_unlock(s_lock);
+    snprintf(text, sizeof(text),
+             "slow=%d\nae=%d\ngain=%d\nwb=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n",
+             tune.slow, tune.ae_level, tune.gain_max, tune.awb, read ? "ok" : "no answer",
+             st.gain_x16, st.exposure, st.luma, st.clock_div);
+    http_reply_text(req, 200, text);
+}
+
+void cam_http_reg_handler(http_req_t *req, void *arg)
+{
+    char b[4], r[8], v[8], n[8], text[3 * 64 + 4];
+    (void)arg;
+    if (!s_lab) {
+        http_reply_text(req, 403, "switched off. Switch it on with the setting cam.lab 1\n");
+        return;
+    }
+    if (s_cam == NULL || !http_req_param(req, "b", b, sizeof(b)) || !http_req_param(req, "r", r, sizeof(r))) {
+        http_reply_text(req, 400, "use /reg?b=BANK&r=REGISTER in hex, with &v=VALUE to write or &n=COUNT to read more\n");
+        return;
+    }
+    int bank = atoi(b), count = http_req_param(req, "n", n, sizeof(n)) ? atoi(n) : 1, len = 0;
+    unsigned reg = (unsigned)strtoul(r, NULL, 16);
+    if (count < 1 || count > 64 || reg + (unsigned)count > 256 || !osal_mutex_lock(s_lock, LOCK_TIMEOUT_MS)) {
+        http_reply_text(req, 400, "n is 1 to 64 and must stay below register 0x100, or the camera is busy\n");
+        return;
+    }
+    bool ok = !http_req_param(req, "v", v, sizeof(v)) ||
+              arducam_sensor_write(s_cam, bank, (uint8_t)reg, (uint8_t)strtoul(v, NULL, 16));
+    for (int i = 0; ok && i < count; i++) {
+        uint8_t value;
+        ok = arducam_sensor_read(s_cam, bank, (uint8_t)(reg + (unsigned)i), &value);
+        len += snprintf(text + len, sizeof(text) - (size_t)len, "%02x%c", value, i + 1 < count ? ' ' : '\n');
+    }
+    osal_mutex_unlock(s_lock);
+    if (ok) {
+        http_reply_text(req, 200, text);
+    } else {
+        snprintf(text, sizeof(text), "%s\n", arducam_last_error());
+        http_reply_text(req, 502, text);
+    }
 }

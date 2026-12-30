@@ -24,6 +24,19 @@
  * The same two handlers serve both; the format decides what they send.
  * The camera takes one picture at a time, so several viewers share the
  * pictures: with two, each gets half the rate.
+ *
+ * For tuning the picture while it runs (tools/cam_lab.py uses these):
+ *     /cam             the sensor's limits (arducam_tune_t) and what its
+ *                      control arrived at, as lines of name=value.
+ *                      /cam?slow=4&ae=-1&gain=8&wb=0 changes limits first;
+ *                      wb is a number, 0 for automatic (arducam_awb_t).
+ *     /reg?b=1&r=13    one register of the sensor, in hex: b is the bank
+ *                      (0 DSP, 1 sensor), r the register. &v=e5 writes
+ *                      it first, &n=16 reads that many in a row. Only
+ *                      after cam_http_lab(true): a wrong value can stop
+ *                      the sensor until the next reset.
+ * A single picture (/frame.yuv, /snapshot.jpg) also carries the gain,
+ * exposure and brightness the sensor had in the header "X-Cam".
  */
 #pragma once
 
@@ -54,5 +67,14 @@ void cam_http_stream_handler(http_req_t *req, void *arg);
 
 /* One picture. */
 void cam_http_picture_handler(http_req_t *req, void *arg);
+
+/* /cam: read or change the sensor's limits. */
+void cam_http_tune_handler(http_req_t *req, void *arg);
+
+/* /reg: read or write a register of the sensor, if switched on. */
+void cam_http_reg_handler(http_req_t *req, void *arg);
+
+/* Allow /reg. Off at the start. */
+void cam_http_lab(bool on);
 
 void cam_http_get_stats(cam_http_stats_t *stats);

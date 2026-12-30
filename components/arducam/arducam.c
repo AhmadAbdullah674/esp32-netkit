@@ -890,6 +890,11 @@ bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
            apply_tune(cam);
 }
 
+void arducam_get_tune(arducam_t *cam, arducam_tune_t *tune)
+{
+    *tune = cam->tune;
+}
+
 bool arducam_get_status(arducam_t *cam, arducam_status_t *status)
 {
     uint8_t gain, aec, reg04, reg45, yavg;

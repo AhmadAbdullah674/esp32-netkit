@@ -304,6 +304,10 @@ typedef struct {
  */
 bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune);
 
+/* The limits in use: those of the last arducam_set_tune() that returned
+ * true, or ARDUCAM_TUNE_DEFAULT. */
+void arducam_get_tune(arducam_t *cam, arducam_tune_t *tune);
+
 /* What the sensor's control has arrived at. */
 typedef struct {
     uint16_t gain_x16;      /* the gain in use, times 16: 16 means 1 */
