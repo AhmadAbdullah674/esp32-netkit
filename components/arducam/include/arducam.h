@@ -43,6 +43,56 @@
  * exposure and white balance are not written yet; the sensor controls
  * both by itself.
  *
+ * Recommended settings. All were measured on an ESP32 DevKit V1 with
+ * jumper wires, in December 2026; "not tried" means exactly that.
+ *
+ *   Wiring       CS 5, MOSI 23, MISO 19, SCK 18, SDA 21, SCL 22, VCC to
+ *                3V3. These are the SPI pins the ESP32 drives directly.
+ *                Check a new wiring with examples/14_camera_probe.
+ *   spi_hz       ARDUCAM_SPI_MAX_HZ (8 MHz): no wrong byte in any test.
+ *                Leave it at 0 (4 MHz) only if the probe reports errors.
+ *   i2c_hz       400000: 100 of 100 reads without a failure. 0 gives
+ *                100 kHz, which is as good; set-up then takes longer.
+ *
+ *   Which format and size:
+ *
+ *   to do this                    use            a picture   the sensor sends
+ *   ----------------------------  -------------  ----------  ----------------
+ *   look at pictures, send them   JPEG 640x480   about 10 KB not measured
+ *   over Wi-Fi, store them        JPEG 800x600   about 24 KB 32 a second
+ *   work on the pixels, small     YUYV 160x120   38400 B     63 a second
+ *   work on the pixels, medium    YUYV 320x240   153600 B    31 a second
+ *   work on the pixels, large     YUYV 640x480   614400 B    8 a second
+ *
+ *   - Prefer JPEG unless the pixels themselves are needed. It is the only
+ *     format above 640 x 480, and the only one that goes over Wi-Fi at a
+ *     useful size: 640 x 480 reached a viewer 9.3 times a second and
+ *     YUYV of 160 x 120 4 times a second; YUYV of 320 x 240 should get
+ *     through about once a second (an estimate from its size).
+ *   - YUYV sizes between those in the table work too (240 x 180 and
+ *     480 x 360 were tried) and get the rate of the next larger one.
+ *     JPEG above 800 x 600 was not tried.
+ *   - Reading takes at least 1 s for each MB at 8 MHz: 38 ms for YUYV of
+ *     160 x 120, 0.6 s for 640 x 480 (calculated).
+ *
+ *   Calls:
+ *   - arducam_capture(): a timeout of 1000 ms is enough at every size
+ *     (the slowest setting sends a picture every 125 ms).
+ *   - After arducam_set_mode(), wait before the first picture that
+ *     matters: the sensor first has to find the exposure. The tests
+ *     here waited 0.3 s for JPEG and 2.5 s for YUYV; how long it really
+ *     needs was not measured.
+ *   - arducam_fifo_read(): a buffer whose address and length are
+ *     divisible by 4, for example a uint32_t array of 2048 bytes. Any
+ *     size up to the picture's works; no picture has to fit in memory.
+ *
+ *   Scene: give it light. In dim light the sensor raises its gain, and
+ *   pictures show thin tinted horizontal lines (its noise).
+ *
+ *   Do not write the sensor's clock register (0x11) yourself. Faster
+ *   than this driver sets it, YUYV pictures arrive with wrong bytes;
+ *   divided by 8 (value 0x07), the sensor stopped taking register writes.
+ *
  * A camera is used by one task. One camera can be open at a time.
  * A call that returns false, NULL or a negative number leaves the reason
  * in arducam_last_error().
