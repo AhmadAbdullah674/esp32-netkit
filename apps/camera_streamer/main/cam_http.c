@@ -208,6 +208,13 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         http_reply_text(req, 502, text);
         return;
     }
+    /* calibrate=1: find the white balance for JPEG again (cam_http.h). */
+    if (http_req_param(req, "calibrate", value, sizeof(value)) && !arducam_calibrate_wb(s_cam, 8000)) {
+        snprintf(text, sizeof(text), "%s\n", arducam_last_error());
+        osal_mutex_unlock(s_lock);
+        http_reply_text(req, 502, text);
+        return;
+    }
     arducam_get_tune(s_cam, &tune);
     int now[5] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm };
     bool change = false, ok = true;

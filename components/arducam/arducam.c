@@ -207,6 +207,7 @@ struct arducam {
     uint16_t lines;         /* lines the sensor reads for one picture, with the blank ones */
     uint8_t bd50, bd60;     /* lines in 1/100 s and 1/120 s at the undivided clock */
     bool wb_on;             /* the driver balances the colours: see apply_tune() */
+    bool wb_cal;            /* arducam_calibrate_wb() found gains: JPEG uses them */
     cam3a_t wb;
     uint8_t test_and;       /* all answers of the last chip check, ANDed */
     uint8_t test_or;        /* and ORed */
@@ -826,11 +827,13 @@ static bool apply_tune(arducam_t *cam)
         return false;
     }
     cam->wb_on = t->awb == ARDUCAM_AWB_AUTO && cam->yuyv;
-    if (t->awb == ARDUCAM_AWB_SENSOR || (t->awb == ARDUCAM_AWB_AUTO && !cam->yuyv)) {
+    /* JPEG: the gains of arducam_calibrate_wb(), and only if it was called. */
+    bool fixed = t->awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal;
+    if (t->awb == ARDUCAM_AWB_SENSOR || (t->awb == ARDUCAM_AWB_AUTO && !cam->wb_on && !fixed)) {
         return arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, (uint8_t)(awb & ~OV_AWB_MANUAL));
     }
     cam3a_gains_t gains;
-    if (cam->wb_on) {
+    if (cam->wb_on || fixed) {
         cam3a_get_gains(&cam->wb, &gains);
     } else {
         gains = (cam3a_gains_t){ wb_modes_regs[t->awb][0], wb_modes_regs[t->awb][1], wb_modes_regs[t->awb][2] };
@@ -839,7 +842,10 @@ static bool apply_tune(arducam_t *cam)
            write_wb_gains(cam, &gains, true);
 }
 
-bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height)
+/* Set the sensor up. read_width: the read-out is chosen as for a picture
+ * of at least this width, which arducam_calibrate_wb() needs: a small
+ * picture from the read-out of a large one. */
+static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int height, int read_width)
 {
     if (format != ARDUCAM_FORMAT_YUYV && format != ARDUCAM_FORMAT_JPEG) {
         set_error("there is no picture format %d", (int)format);
@@ -866,13 +872,16 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
      * clock (OmniVision's application notes; the UXGA pair is the one the
      * Linux driver uses). */
     int lines, bd50, bd60;
-    if (width <= 400 && height <= 296) {
+    if (read_width < width) {
+        read_width = width;
+    }
+    if (read_width <= 400) {
         mode = ov2640_settings_to_cif;
         mode_len = ESP_TABLE_LEN(ov2640_settings_to_cif);
         max_x = 400;
         max_y = 296;
         lines = 336, bd50 = 0xCA, bd60 = 0xA8;
-    } else if (width <= 800) {
+    } else if (read_width <= 800) {
         mode = ov2640_settings_to_svga;
         mode_len = ESP_TABLE_LEN(ov2640_settings_to_svga);
         max_x = 800;
@@ -954,6 +963,11 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
     return true;
 }
 
+bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height)
+{
+    return sensor_setup(cam, format, width, height, width);
+}
+
 bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
 {
     if (tune->ae_level < -2 || tune->ae_level > 2 || gain_code(tune->gain_max) < 0 ||
@@ -1003,7 +1017,7 @@ bool arducam_get_status(arducam_t *cam, arducam_status_t *status)
     status->luma = yavg;
     status->clock_div = cam->clock_div;
     status->wb_r = status->wb_b = status->wb_state = 0;
-    if (cam->wb_on) {
+    if (cam->wb_on || (cam->tune.awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal)) {
         cam3a_gains_t gains;
         cam3a_get_gains(&cam->wb, &gains);
         status->wb_r = gains.r;
@@ -1076,4 +1090,74 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
         cam3a_begin(&cam->wb, cam->width, cam->height);
     }
     return true;
+}
+
+/* ---- White balance for JPEG --------------------------------------------- */
+
+/* The pictures the white balance is found on: YUYV of this size, or twice
+ * as large from the largest read-out, so that the sensor never scales
+ * down by more than 5. Found on the board: the gains differ between the
+ * read-outs (red/blue 3F/56 for pictures up to 400 wide, blue beyond 62
+ * above), so they are found with the read-out the JPEG pictures use. */
+#define CAL_WIDTH           160
+#define CAL_HEIGHT          120
+
+/* Pictures in a row with the same gains, while tracking, that count as
+ * "stands still". */
+#define CAL_CALM            8
+
+bool arducam_calibrate_wb(arducam_t *cam, uint32_t timeout_ms)
+{
+    uint32_t row[CAL_WIDTH * 2 / 4];            /* uint32_t: aligned for SPI */
+    bool was_set = cam->mode_set, was_yuyv = cam->yuyv;
+    int width = cam->width, height = cam->height, calm = 0;
+    int scale = was_set && width > 800 ? 2 : 1;
+    int cal_w = CAL_WIDTH * scale, cal_h = CAL_HEIGHT * scale;
+    bool ok = false;
+
+    if (cam->tune.awb != ARDUCAM_AWB_AUTO) {
+        set_error("calibrate: the white balance is not ARDUCAM_AWB_AUTO");
+        return false;
+    }
+    if (!sensor_setup(cam, ARDUCAM_FORMAT_YUYV, cal_w, cal_h, was_set ? width : cal_w)) {
+        return false;
+    }
+    uint64_t end = osal_time_ms() + timeout_ms;
+    cam3a_gains_t last, now;
+    cam3a_get_gains(&cam->wb, &last);
+    while (calm < CAL_CALM) {
+        uint32_t bytes;
+        if (osal_time_ms() >= end) {
+            set_error("calibrate: the white balance did not stand still within %u ms: is something white in view?",
+                      (unsigned)timeout_ms);
+            break;
+        }
+        /* Reading the picture is what feeds the white balance. */
+        ok = arducam_capture(cam, 1000, &bytes) && bytes == (uint32_t)cal_w * (uint32_t)cal_h * 2u;
+        for (int y = 0; ok && y < cal_h * scale; y++) {
+            ok = arducam_fifo_read(cam, (uint8_t *)row, sizeof(row));
+        }
+        if (!ok) {
+            break;
+        }
+        cam3a_get_gains(&cam->wb, &now);
+        bool same = now.r == last.r && now.b == last.b;
+        calm = same && cam3a_state(&cam->wb) == CAM3A_TRACK ? calm + 1 : 0;
+        last = now;
+    }
+    bool found = calm >= CAL_CALM;
+    if (found) {
+        cam->wb_cal = true;
+    }
+    /* Back to what was set up, also after a failure. The reason of a
+     * failure above must outlive this. */
+    char keep[sizeof(s_error)];
+    memcpy(keep, s_error, sizeof(keep));
+    if (was_set && !arducam_set_mode(cam, was_yuyv ? ARDUCAM_FORMAT_YUYV : ARDUCAM_FORMAT_JPEG, width, height)) {
+        return false;
+    }
+    if (!found) {
+        memcpy(s_error, keep, sizeof(s_error));
+    }
+    return found;
 }

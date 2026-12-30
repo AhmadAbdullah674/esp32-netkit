@@ -358,6 +358,15 @@ static bool start_camera_http(void)
         arducam_close(cam);
         return false;
     }
+    /* JPEG only, and only if wanted: find the white balance on small
+     * uncompressed pictures first, because in JPEG the board sees no
+     * pixels. The other modes balance the colours on every picture. */
+    if (jpeg && storage_kv_get_int("cam.jpegwb", 1) != 0) {
+        uint64_t t0 = osal_time_ms();
+        bool found = arducam_calibrate_wb(cam, 8000);
+        printf("camera: white balance for JPEG %s after %u ms%s%s\n", found ? "found" : "not found",
+               (unsigned)(osal_time_ms() - t0), found ? "" : ": ", found ? "" : arducam_last_error());
+    }
     /* /reg lets a viewer write any register of the sensor: only on request. */
     cam_http_lab(storage_kv_get_int("cam.lab", 0) != 0);
     s_source = jpeg ? "camera-mjpeg" : "camera-raw";

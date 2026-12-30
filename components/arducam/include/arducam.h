@@ -272,7 +272,7 @@ typedef enum {
                                they are read (component cam3a): it steers the sensor's red
                                and blue gains until bright surfaces without colour stay
                                without colour. JPEG, where the driver sees no pixels: as
-                               ARDUCAM_AWB_SENSOR */
+                               ARDUCAM_AWB_SENSOR, unless arducam_calibrate_wb() was called */
     ARDUCAM_AWB_SUNNY,      /* fixed colour gains for these kinds of light, from esp32-camera */
     ARDUCAM_AWB_CLOUDY,
     ARDUCAM_AWB_OFFICE,
@@ -323,14 +323,38 @@ bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune);
  * true, or ARDUCAM_TUNE_DEFAULT. */
 void arducam_get_tune(arducam_t *cam, arducam_tune_t *tune);
 
+/*
+ * White balance for JPEG, which is only done when this is called: nothing
+ * about JPEG changes for a user who does not call it. In JPEG the driver
+ * sees no pixels, so it cannot balance the colours while pictures run.
+ * Call it after arducam_set_mode(): it takes small YUYV pictures
+ * (160 x 120) from the same read-out of the sensor until the white
+ * balance of ARDUCAM_AWB_AUTO stands still, and then returns to the
+ * format and size that were set up. From then on JPEG pictures use the
+ * gains it found, fixed, in place of the sensor's own white balance. Call
+ * it again when the light or the size of the pictures has changed: the
+ * gains differ between sizes up to 400 wide, up to 800 wide and above.
+ * No pictures can be taken while it runs; it took 3.2 to 5.3 s on the
+ * board for 320 x 240, 640 x 480 and 800 x 600. A white wall then measured
+ * R 149, G 146, B 146 in a 640 x 480 JPEG; with gains found on small
+ * pictures of the other read-out it had measured R 145, G 149, B 130.
+ *
+ * False if the limits do not say ARDUCAM_AWB_AUTO, if the sensor did not
+ * answer, or if the white balance did not stand still within timeout_ms,
+ * for example because nothing white is in view; JPEG then stays as it was
+ * before the call.
+ */
+bool arducam_calibrate_wb(arducam_t *cam, uint32_t timeout_ms);
+
 /* What the sensor's control has arrived at. */
 typedef struct {
     uint16_t gain_x16;      /* the gain in use, times 16: 16 means 1 */
     uint16_t exposure;      /* the exposure in use, in lines of the sensor */
     uint8_t luma;           /* mean brightness as the sensor measures it, 0 to 255 */
     uint8_t clock_div;      /* what the sensor's clock is divided by: 1, 2 or 4 */
-    uint8_t wb_r, wb_b;     /* with ARDUCAM_AWB_AUTO and YUYV: the red and blue gains the
-                               driver has arrived at, 64 is 1.0; else 0 */
+    uint8_t wb_r, wb_b;     /* with ARDUCAM_AWB_AUTO, in YUYV or in JPEG after
+                               arducam_calibrate_wb(): the red and blue gains the driver has
+                               arrived at, 64 is 1.0; else 0 */
     uint8_t wb_state;       /* then: 0 searching, 1 balanced, 2 holding the gains because
                                too little white is in view */
 } arducam_status_t;

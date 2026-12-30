@@ -34,6 +34,9 @@
  *                      wb is a number, 0 for automatic (arducam_awb_t).
  *                      /cam?reset=1 sets the sensor up again first, which
  *                      undoes what was written through /reg.
+ *                      /cam?calibrate=1 finds the white balance for JPEG
+ *                      again (arducam_calibrate_wb()); no pictures for
+ *                      the seconds it takes.
  *     /reg?b=1&r=13    one register of the sensor, in hex: b is the bank
  *                      (0 DSP, 1 sensor), r the register. &v=e5 writes
  *                      it first, &n=16 reads that many in a row. Only
