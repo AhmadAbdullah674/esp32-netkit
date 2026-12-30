@@ -27,7 +27,7 @@ What has run on hardware, and what has not.
 | `camera_streamer video-check` | passes: 92 of 92 pictures the same |
 | Examples 01 to 13 and `camera_streamer` | built without a warning, flashed and run |
 
-The tests named `arducam:`, `cam3a:` and `tnr:` in `app_tests` are newer than that run and have not run on the board. Those of `cam3a` and `tnr` need no camera and pass on a computer (30 December 2026: both components and their two test files built there with a stand-in for Unity's `TEST_CASE`, with address and undefined-behaviour checking on; that build is not in the repo). Four of the `arducam` tests need the camera's answers and are ignored without one. What to check with a camera is listed in [video.md](video.md#noise-flicker-and-exposure-written-not-yet-run-on-a-camera).
+The tests named `arducam:`, `cam3a:` and `tnr:` in `app_tests` are newer than that run and have not run on the board. Those of `cam3a` and `tnr` need no camera and pass on a computer (30 December 2026: both components and their two test files built there with a stand-in for Unity's `TEST_CASE`, with address and undefined-behaviour checking on; that build is not in the repo). Six of the `arducam` tests need the camera's answers and are ignored without one; two of them are for the driver's limits for JPEG and for `arducam_capture_start()` with `arducam_capture_wait()`. What to check with a camera is listed in [video.md](video.md#noise-flicker-and-exposure-written-not-yet-run-on-a-camera).
 
 These are the results of one run of everything on 19 December 2026, with ESP-IDF v6.0.3. The Espressif variants were not part of it; their last run is described [below](#espressif-variants).
 

@@ -226,7 +226,7 @@ With the Arducam Mini 2MP Plus, v6.0.3, 29 December 2026: one viewer on the same
 
 | Mode | Pictures a second | Stream out | Key pictures | Lowest free heap |
 |---|---|---|---|---|
-| `camera-mjpeg`, 640 x 480, at most 10 a second | 9.3 | 788 kbit/s, 10.5 KB a picture | (every JPEG is whole) | 178 KB |
+| `camera-mjpeg`, 640 x 480, at most 10 a second, `cam.slow` 1 (the default until 30 December 2026; it is 2 now) | 9.3 | 788 kbit/s, 10.5 KB a picture | (every JPEG is whole) | 178 KB |
 | `camera-mjpeg`, 800 x 600, at most 30 a second, `cam.slow` 2, one picture ahead (`cam.ahead` 1; on 2026-12-30, 6 s each, pictures of 22 to 28 KB) | 7.1 to 7.4 | 1.25 to 1.62 Mbit/s | (every JPEG is whole) | 127 to 132 KB |
 | the same with `cam.ahead` 0 | 4.7 to 4.8 | 1.04 to 1.06 Mbit/s | (every JPEG is whole) | (not read apart) |
 | the same with `cam.ahead` 1 and `cam.slow` 1 | 8.5 (one run) | 1.71 Mbit/s | (every JPEG is whole) | 127 KB |
