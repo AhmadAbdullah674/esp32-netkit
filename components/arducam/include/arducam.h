@@ -57,15 +57,20 @@
  *
  *   to do this                    use            a picture   the sensor sends
  *   ----------------------------  -------------  ----------  ----------------
- *   look at pictures, send them   JPEG 640x480   10 to 19 KB 31 a second
- *   over Wi-Fi, store them        JPEG 800x600   about 24 KB 32 a second
+ *   look at pictures, send them   JPEG 640x480   10 to 19 KB 31 a second (*)
+ *   over Wi-Fi, store them        JPEG 800x600   about 24 KB 32 a second (*)
  *   work on the pixels, small     YUYV 160x120   38400 B     63 a second
  *   work on the pixels, medium    YUYV 320x240   153600 B    31 a second
  *   work on the pixels, large     YUYV 640x480   614400 B    8 a second
  *
+ *   (*) with `slow` 1. JPEG starts with `slow` 2 (ARDUCAM_TUNE_JPEG_DEFAULT),
+ *       at which the sensor sends half as many.
+ *
  *   - Prefer JPEG unless the pixels themselves are needed. It is the only
  *     format above 640 x 480, and the only one that goes over Wi-Fi at a
- *     useful size: 640 x 480 reached a viewer 9.3 times a second and
+ *     useful size: 640 x 480 reached a viewer 9.3 times a second (at
+ *     `slow` 1; at `slow` 2 a viewer gets every second picture of the
+ *     sensor's 15, and 800 x 600 reached one 7.1 to 7.4 times) and
  *     YUYV of 160 x 120 4 times a second; YUYV of 320 x 240 should get
  *     through about once a second (an estimate from its size).
  *   - YUYV sizes between those in the table work too (240 x 180 and
@@ -364,8 +369,25 @@ typedef struct {
                                and 19656 above (an estimate). Only `mains` uses it */
 } arducam_tune_t;
 
-/* What the sensor does when arducam_set_tune() is never called. */
-#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO, 0, 0, ARDUCAM_AE_SENSOR, 0, 0 }
+/*
+ * The limits while arducam_set_tune() was never called: one set for YUYV
+ * and one for JPEG, which arducam_set_mode() chooses by the format. After
+ * the first arducam_set_tune() the caller's limits hold for both.
+ *
+ * YUYV: the sensor's own control at its full clock, as the figures in
+ * this file were measured.
+ *
+ * JPEG: half the clock, an exposure of whole flickers of 60 Hz lamps, and
+ * the driver sets that exposure. Seen on one board at 800 x 600 in room
+ * light: at the full clock the pictures showed more of the sensor's noise
+ * than at half the clock, with the same exposure time (33 ms) and gain
+ * (1.1); the exposure stood at 4 and at 8 whole flickers (353 and 706
+ * lines of a frame of 707) with the sensor's brightness reading inside
+ * its window. The sensor then sends 15 pictures a second, not 31. Where
+ * the mains has 50 Hz, set `mains` 50: with 60 the lamps leave bands.
+ */
+#define ARDUCAM_TUNE_DEFAULT        { 0, 8, 1, ARDUCAM_AWB_AUTO, 0, 0, ARDUCAM_AE_SENSOR, 0, 0 }
+#define ARDUCAM_TUNE_JPEG_DEFAULT   { 0, 8, 2, ARDUCAM_AWB_AUTO, 0, 60, ARDUCAM_AE_FLICKERS, 0, 0 }
 
 /*
  * Set the limits. They take effect at once if the sensor is set up, and
@@ -375,7 +397,8 @@ typedef struct {
 bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune);
 
 /* The limits in use: those of the last arducam_set_tune() that returned
- * true, or ARDUCAM_TUNE_DEFAULT. */
+ * true. Before that, ARDUCAM_TUNE_DEFAULT, or ARDUCAM_TUNE_JPEG_DEFAULT
+ * once arducam_set_mode() has set JPEG up. */
 void arducam_get_tune(arducam_t *cam, arducam_tune_t *tune);
 
 /*

@@ -167,7 +167,10 @@ static void check_yuyv(arducam_t *cam)
 static bool check_jpeg(arducam_t *cam, uint32_t *bytes)
 {
     uint8_t *buf = (uint8_t *)s_buf;
-    if (!arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240)) {
+    /* The sensor's own control at its full clock, as for YUYV: this is a
+     * check of the wires, and the README's figures are from that. */
+    arducam_tune_t plain = ARDUCAM_TUNE_DEFAULT;
+    if (!arducam_set_tune(cam, &plain) || !arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240)) {
         result(false, "JPEG set-up", "%s", arducam_last_error());
         return false;
     }

@@ -225,6 +225,7 @@ struct arducam {
     uint8_t wb_skipped;     /* pictures in a row for which that was so */
     uint32_t light;         /* gain times exposure at the last picture: see sensor_follow() */
     bool started;           /* arducam_capture_start() ran and its picture was not waited for yet */
+    bool tune_given;        /* arducam_set_tune() was called: no default replaces the limits */
     cam3a_t wb;
     bool ae_on;             /* the driver sets the exposure (ARDUCAM_AE_FLICKERS) */
     cam3a_ae_t ae;
@@ -1197,6 +1198,13 @@ static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int
         return false;
     }
 
+    /* Nobody set limits: those for this format (arducam.h). Both leave
+     * `warm` at 0, so the white balance's target needs no change. */
+    if (!cam->tune_given) {
+        cam->tune = format == ARDUCAM_FORMAT_JPEG ? (arducam_tune_t)ARDUCAM_TUNE_JPEG_DEFAULT
+                                                  : (arducam_tune_t)ARDUCAM_TUNE_DEFAULT;
+    }
+
     /* The smallest read-out of the sensor that still covers the picture:
      * the fewer pixels it reads, the more pictures a second it sends. */
     const uint8_t (*mode)[2];
@@ -1335,6 +1343,7 @@ bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
         return false;
     }
     cam->tune = *tune;
+    cam->tune_given = true;
     /* A phone's white under LED lamps was at U - 128 = -8, V - 128 = 6. */
     cam3a_set_target(&cam->wb, -2 * tune->warm, 3 * tune->warm / 2);
     if (!cam->mode_set) {

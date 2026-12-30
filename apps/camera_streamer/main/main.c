@@ -120,18 +120,20 @@ static arducam_t *open_camera(bool yuyv)
      * the sensor makes far more of them than Wi-Fi carries, and at half
      * the clock 1 row a picture had a colour tint in place of 13
      * (160 x 120, room light, Wi-Fi off). They also get an exposure of
-     * whole flickers of 60 Hz lamps and the noise filter; neither has run
-     * on a camera yet. JPEG stays as it was measured. */
+     * whole flickers of 60 Hz lamps and the noise filter. JPEG starts
+     * with the driver's limits for JPEG: half the clock too, the same
+     * flickers, and the board sets the exposure (arducam.h). */
+    static const arducam_tune_t JPEG = ARDUCAM_TUNE_JPEG_DEFAULT;
     static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home", "sensor", "hold" };
     char wb[8] = "auto";
     arducam_tune_t tune = {
         .ae_level = (int8_t)storage_kv_get_int("cam.ae", 0),
         .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 8),
-        .slow = (uint8_t)storage_kv_get_int("cam.slow", yuyv ? 2 : 1),
+        .slow = (uint8_t)storage_kv_get_int("cam.slow", yuyv ? 2 : JPEG.slow),
         .awb = ARDUCAM_AWB_AUTO,
         .warm = (uint8_t)storage_kv_get_int("cam.warm", 0),
-        .mains = (uint8_t)storage_kv_get_int("cam.mains", yuyv ? 60 : 0),
-        .ae = (uint8_t)storage_kv_get_int("cam.expo", 0),
+        .mains = (uint8_t)storage_kv_get_int("cam.mains", yuyv ? 60 : JPEG.mains),
+        .ae = (uint8_t)storage_kv_get_int("cam.expo", yuyv ? 0 : JPEG.ae),
         .denoise = (uint8_t)storage_kv_get_int("cam.tnr", yuyv ? 1 : 0),
         .line_hz = (uint16_t)storage_kv_get_int("cam.linehz", 0),
     };

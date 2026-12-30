@@ -328,3 +328,72 @@ TEST_CASE("arducam: denoise filters small YUYV pictures and gives its memory bac
     TEST_ASSERT_EQUAL(0, st.denoise);
     arducam_close(cam);
 }
+
+TEST_CASE("arducam: JPEG starts with its own limits until limits are set", "[arducam]")
+{
+    arducam_t *cam = open_attached();
+    if (cam == NULL) {
+        TEST_IGNORE_MESSAGE("no camera attached");
+    }
+    arducam_tune_t tune;
+    arducam_status_t st;
+    /* JPEG: half the clock, whole flickers of 60 Hz lamps, exposure by the driver. */
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 640, 480), arducam_last_error());
+    arducam_get_tune(cam, &tune);
+    TEST_ASSERT_EQUAL(2, tune.slow);
+    TEST_ASSERT_EQUAL(60, tune.mains);
+    TEST_ASSERT_EQUAL(ARDUCAM_AE_FLICKERS, tune.ae);
+    TEST_ASSERT_EQUAL(8, tune.gain_max);
+    TEST_ASSERT_TRUE(arducam_get_status(cam, &st));
+    TEST_ASSERT_EQUAL(2, st.clock_div);
+    /* 672 lines are 7.6 flickers of 88.2 lines: the frame is made 8 long. */
+    TEST_ASSERT_EQUAL(1411, st.flicker_x16);
+    TEST_ASSERT_UINT32_WITHIN(1, 706, st.frame_lines);
+    TEST_ASSERT_EQUAL_HEX8(0x04, sensor_reg(cam, 0x13) & 0x05);
+    /* YUYV: the sensor's own control at its full clock, as before. */
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, 160, 120), arducam_last_error());
+    arducam_get_tune(cam, &tune);
+    TEST_ASSERT_EQUAL(1, tune.slow);
+    TEST_ASSERT_EQUAL(0, tune.mains);
+    TEST_ASSERT_EQUAL(ARDUCAM_AE_SENSOR, tune.ae);
+    TEST_ASSERT_EQUAL_HEX8(0x05, sensor_reg(cam, 0x13) & 0x05);
+    /* Limits that were set hold for both formats. */
+    const arducam_tune_t own = { .gain_max = 4, .slow = 1, .awb = ARDUCAM_AWB_AUTO };
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_tune(cam, &own), arducam_last_error());
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 640, 480), arducam_last_error());
+    arducam_get_tune(cam, &tune);
+    TEST_ASSERT_EQUAL(1, tune.slow);
+    TEST_ASSERT_EQUAL(0, tune.mains);
+    TEST_ASSERT_EQUAL(4, tune.gain_max);
+    TEST_ASSERT_EQUAL_HEX8(0x05, sensor_reg(cam, 0x13) & 0x05);
+    arducam_close(cam);
+}
+
+TEST_CASE("arducam: a picture can be started and waited for in two calls", "[arducam]")
+{
+    arducam_t *cam = open_attached();
+    if (cam == NULL) {
+        TEST_IGNORE_MESSAGE("no camera attached");
+    }
+    uint32_t bytes = 7;
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, 160, 120), arducam_last_error());
+    /* Nothing was started. */
+    TEST_ASSERT_FALSE(arducam_capture_wait(cam, 1000, &bytes));
+    TEST_ASSERT_EQUAL(0, bytes);
+    TEST_ASSERT_NOT_NULL(strstr(arducam_last_error(), "arducam_capture_start"));
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(arducam_capture_start(cam), arducam_last_error());
+        TEST_ASSERT_TRUE_MESSAGE(arducam_capture_wait(cam, 1000, &bytes), arducam_last_error());
+        TEST_ASSERT_EQUAL(160 * 120 * 2, bytes);
+        /* One wait for each start. */
+        TEST_ASSERT_FALSE(arducam_capture_wait(cam, 1000, NULL));
+    }
+    /* A picture of the format before is not handed out. */
+    TEST_ASSERT_TRUE_MESSAGE(arducam_capture_start(cam), arducam_last_error());
+    TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, 160, 120), arducam_last_error());
+    TEST_ASSERT_FALSE(arducam_capture_wait(cam, 1000, &bytes));
+    /* The call that does both still works. */
+    TEST_ASSERT_TRUE_MESSAGE(arducam_capture(cam, 1000, &bytes), arducam_last_error());
+    TEST_ASSERT_EQUAL(160 * 120 * 2, bytes);
+    arducam_close(cam);
+}
