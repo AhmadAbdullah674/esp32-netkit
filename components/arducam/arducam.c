@@ -224,6 +224,7 @@ struct arducam {
     bool wb_skip;           /* the picture in the FIFO is not used for the white balance */
     uint8_t wb_skipped;     /* pictures in a row for which that was so */
     uint32_t light;         /* gain times exposure at the last picture: see sensor_follow() */
+    bool started;           /* arducam_capture_start() ran and its picture was not waited for yet */
     cam3a_t wb;
     bool ae_on;             /* the driver sets the exposure (ARDUCAM_AE_FLICKERS) */
     cam3a_ae_t ae;
@@ -1259,6 +1260,7 @@ static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int
     };
 
     cam->mode_set = false;
+    cam->started = false;   /* a picture on its way has the old format */
     cam->wb_on = false;
     cam->wb_skip = false;
     cam->light = 0;
@@ -1393,11 +1395,12 @@ bool arducam_test_pattern(arducam_t *cam, bool on)
 
 /* ---- Pictures ----------------------------------------------------------- */
 
-bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
+bool arducam_capture_start(arducam_t *cam)
 {
     /* What the last picture said about the colours, if it was read whole.
      * New gains go to the sensor before the next picture starts. */
     cam3a_gains_t gains;
+    cam->started = false;
     if (cam->wb_on && cam3a_end(&cam->wb, &gains) && !write_wb_gains(cam, &gains, false)) {
         return false;
     }
@@ -1410,6 +1413,21 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
         !arducam_chip_write(cam, ARDUCAM_REG_FIFO, FIFO_START)) {
         return false;
     }
+    cam->started = true;
+    return true;
+}
+
+bool arducam_capture_wait(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
+{
+    if (bytes != NULL) {
+        *bytes = 0;
+    }
+    if (!cam->started) {
+        set_error("no picture was started: call arducam_capture_start() first");
+        return false;
+    }
+    /* Whatever comes of it, this picture is not waited for twice. */
+    cam->started = false;
     uint64_t end = osal_time_ms() + timeout_ms;
     for (;;) {
         uint8_t status;
@@ -1450,6 +1468,17 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
         tnr_begin(&cam->tnr);
     }
     return true;
+}
+
+bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
+{
+    if (!arducam_capture_start(cam)) {
+        if (bytes != NULL) {
+            *bytes = 0;
+        }
+        return false;
+    }
+    return arducam_capture_wait(cam, timeout_ms, bytes);
 }
 
 /* ---- White balance for JPEG --------------------------------------------- */

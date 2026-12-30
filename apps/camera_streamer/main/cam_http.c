@@ -7,7 +7,16 @@
  * that wants a picture takes the lock, tells the camera to take one,
  * and copies it from the camera's memory to its connection, CHUNK bytes
  * at a time. The lock is held for the whole picture, so a viewer on a
- * slow connection also slows the others. */
+ * slow connection also slows the others.
+ *
+ * A stream of JPEGs works one picture ahead where it can. Waiting for
+ * the sensor takes one to two of its pictures (67 to 134 ms at half its
+ * clock) and sending takes about as long, and the camera's memory holds
+ * one picture, so the next one cannot be started before this one is out
+ * of it. A JPEG of up to AHEAD_BYTES is therefore read into this
+ * device's memory whole, the next picture is started, and the sensor
+ * makes it while the first one is sent. Larger JPEGs, single pictures
+ * and YUYV go the direct way. */
 
 #include "cam_http.h"
 
@@ -26,6 +35,17 @@
 /* How long a task waits for the camera while another one sends. */
 #define LOCK_TIMEOUT_MS     5000
 
+/* Working one picture ahead: the largest JPEG that is read into memory
+ * whole, and the bytes of it that go to the network in one step. The
+ * JPEGs measured were 10 to 19 KB at 640 x 480 and about 24 KB at
+ * 800 x 600. */
+#define AHEAD_BYTES         (40u * 1024u)
+#define AHEAD_PIECE         8192u
+
+/* A picture started ahead is sent only if it is collected within this
+ * time. A viewer who was away longer gets a new one, not an old one. */
+#define AHEAD_STALE_MS      300
+
 #define BOUNDARY            "frame"
 
 typedef enum { SENT, NO_PICTURE, VIEWER_GONE } sent_t;
@@ -39,6 +59,10 @@ static uint32_t s_raw_bytes;            /* length of every YUYV picture */
 static int s_width, s_height;
 static cam_http_stats_t s_stats;
 static bool s_lab;                      /* /reg is allowed */
+static uint8_t *s_pic;                  /* AHEAD_BYTES for one JPEG, or NULL */
+static bool s_ahead = true;             /* work one picture ahead where possible */
+static bool s_started;                  /* the next picture was started ... */
+static uint64_t s_started_at;           /* ... at this time */
 
 bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int height, int fps)
 {
@@ -56,8 +80,26 @@ bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int heig
     s_width = width;
     s_height = height;
     s_period_ms = 1000u / (uint32_t)fps;
+    s_started = false;
+    /* Without this memory the pictures go the direct way, which is slower
+     * and no failure. */
+    if (s_jpeg && s_pic == NULL) {
+        s_pic = malloc(AHEAD_BYTES);
+    }
     s_cam = cam;
     return true;
+}
+
+void cam_http_ahead(bool on)
+{
+    s_ahead = on;
+}
+
+/* Milliseconds since `since`, for the counts. */
+static uint16_t ms_since(uint64_t since)
+{
+    uint64_t ms = osal_time_ms() - since;
+    return ms > 0xFFFF ? 0xFFFF : (uint16_t)ms;
 }
 
 /* Take one picture and send it: as one part of a stream, or as a whole
@@ -80,13 +122,43 @@ static sent_t send_picture(http_req_t *req, bool part)
                  "wb_state=%u tnr_on=%u\r\n",
                  st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state, st.denoise);
     }
+    /* One picture ahead: only for a stream of JPEGs that asks for its
+     * pictures quickly enough for none of them to get old. */
+    bool ahead = part && s_jpeg && s_ahead && s_pic != NULL && s_period_ms <= AHEAD_STALE_MS;
+    uint64_t t0 = osal_time_ms();
+    bool got = false;
+    if (s_started) {
+        /* The picture that was started while the one before was sent. If
+         * it cannot be used, the capture below starts a new one. */
+        s_started = false;
+        got = ahead && t0 - s_started_at <= AHEAD_STALE_MS && arducam_capture_wait(s_cam, CAPTURE_TIMEOUT_MS, &bytes);
+    }
     /* A YUYV picture of another length would shift every picture after
      * it in a stream that has nothing between its pictures. */
-    if (!arducam_capture(s_cam, CAPTURE_TIMEOUT_MS, &bytes) || (!s_jpeg && bytes != s_raw_bytes)) {
+    if ((!got && !arducam_capture(s_cam, CAPTURE_TIMEOUT_MS, &bytes)) || (!s_jpeg && bytes != s_raw_bytes)) {
         s_stats.failures++;
         osal_mutex_unlock(s_lock);
         return NO_PICTURE;
     }
+    uint16_t wait_ms = ms_since(t0), read_ms = 0;
+    const uint8_t *pic = NULL;
+    if (ahead && bytes <= AHEAD_BYTES) {
+        /* Out of the camera's memory, so that the sensor can fill it with
+         * the next picture while this one is sent. In whole words. */
+        uint64_t t1 = osal_time_ms();
+        if (!arducam_fifo_read(s_cam, s_pic, (bytes + 3u) & ~3u)) {
+            s_stats.failures++;
+            osal_mutex_unlock(s_lock);
+            return NO_PICTURE;
+        }
+        read_ms = ms_since(t1);
+        pic = s_pic;
+        /* If this fails, the next picture is taken the usual way and its
+         * failure is counted there. */
+        s_started = arducam_capture_start(s_cam);
+        s_started_at = osal_time_ms();
+    }
+    uint64_t t2 = osal_time_ms();
     if (part && !s_jpeg) {
         ok = true;                      /* the bytes and nothing else */
     } else if (part) {
@@ -99,7 +171,12 @@ static sent_t send_picture(http_req_t *req, bool part)
     } else {
         ok = http_reply_begin(req, 200, s_jpeg ? "image/jpeg" : "application/octet-stream", head, (long)bytes);
     }
-    for (uint32_t left = bytes; ok && left > 0;) {
+    for (uint32_t at = 0; pic != NULL && ok && at < bytes;) {
+        uint32_t n = bytes - at < AHEAD_PIECE ? bytes - at : AHEAD_PIECE;
+        ok = http_reply_write(req, pic + at, n);
+        at += n;
+    }
+    for (uint32_t left = pic != NULL ? 0 : bytes; ok && left > 0;) {
         uint32_t n = left < CHUNK ? left : CHUNK;
         /* Read in whole words; what is read past the picture is not sent. */
         if (!arducam_fifo_read(s_cam, (uint8_t *)s_buf, (n + 3u) & ~3u)) {
@@ -114,6 +191,10 @@ static sent_t send_picture(http_req_t *req, bool part)
         s_stats.pictures++;
         s_stats.bytes += bytes;
         s_stats.last_bytes = bytes;
+        s_stats.wait_ms = wait_ms;
+        s_stats.read_ms = read_ms;
+        s_stats.send_ms = ms_since(t2);
+        s_stats.ahead = pic != NULL;
     }
     osal_mutex_unlock(s_lock);
     return ok ? SENT : VIEWER_GONE;
@@ -193,7 +274,7 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
 {
     static const char *const NAME[] = { "slow", "ae", "gain", "wb", "warm", "mains", "expo", "tnr", "linehz" };
     enum { NAMES = sizeof(NAME) / sizeof(NAME[0]) };
-    char value[12], text[448];
+    char value[12], text[464];
     long measured = -1;
     arducam_tune_t tune;
     arducam_status_t st = { 0 };
@@ -231,10 +312,20 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
             return;
         }
     }
+    if (http_req_param(req, "reset", value, sizeof(value)) || http_req_param(req, "calibrate", value, sizeof(value)) ||
+        measured >= 0) {
+        s_started = false;      /* a picture started ahead is from before: not sent */
+    }
     arducam_get_tune(s_cam, &tune);
     int now[NAMES] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm,
                        tune.mains, tune.ae, tune.denoise, tune.line_hz };
-    bool change = false, ok = true;
+    bool change = false, ok = true, ahead = s_ahead;
+    /* ahead=0 or 1: work one picture ahead or not (the top of this file).
+     * Not one of the sensor's limits, so it is kept here. */
+    if (http_req_param(req, "ahead", value, sizeof(value))) {
+        ok = (value[0] == '0' || value[0] == '1') && value[1] == '\0';
+        ahead = value[0] == '1';
+    }
     for (int i = 0; i < NAMES; i++) {
         if (http_req_param(req, NAME[i], value, sizeof(value))) {
             char *end;
@@ -246,6 +337,7 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         }
     }
     if (ok && change) {
+        s_started = false;      /* as above */
         tune = (arducam_tune_t){
             .ae_level = (int8_t)now[1], .gain_max = (uint8_t)now[2], .slow = (uint8_t)now[0],
             .awb = (uint8_t)now[3], .warm = (uint8_t)now[4], .mains = (uint8_t)now[5],
@@ -256,23 +348,24 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
     if (!ok) {
         snprintf(text, sizeof(text),
                  "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 6; warm 0 to 4; mains 0, 50 or 60; "
-                 "expo 0 or 1; tnr 0 or 1; linehz 0 or 14000 to 27000. %s\n",
+                 "expo 0 or 1; tnr 0 or 1; linehz 0 or 14000 to 27000; ahead 0 or 1. %s\n",
                  change ? arducam_last_error() : "");
         osal_mutex_unlock(s_lock);
         http_reply_text(req, 400, text);
         return;
     }
+    s_ahead = ahead;
     bool read = arducam_get_status(s_cam, &st);
     osal_mutex_unlock(s_lock);
     int len = snprintf(text, sizeof(text),
              "slow=%d\nae=%d\ngain=%d\nwb=%d\nwarm=%d\nmains=%d\nexpo=%d\ntnr=%d\nlinehz=%u\n"
              "sensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
              "wb_r=%u\nwb_b=%u\nwb_state=%u\n"
-             "frame_lines=%u\nflicker_x16=%u\nflickers=%u\nline_hz=%u\ntnr_on=%u\n",
+             "frame_lines=%u\nflicker_x16=%u\nflickers=%u\nline_hz=%u\ntnr_on=%u\nahead=%d\n",
              tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm, tune.mains, tune.ae, tune.denoise,
              tune.line_hz, read ? "ok" : "no answer",
              st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state,
-             st.frame_lines, st.flicker_x16, st.flickers, st.line_hz, st.denoise);
+             st.frame_lines, st.flicker_x16, st.flickers, st.line_hz, st.denoise, ahead);
     if (measured >= 0 && len > 0 && len < (int)sizeof(text)) {
         snprintf(text + len, sizeof(text) - (size_t)len, "measured_line_hz=%ld\n", measured);
     }
@@ -304,8 +397,11 @@ void cam_http_reg_handler(http_req_t *req, void *arg)
         http_reply_text(req, 400, "n is 1 to 64 and must stay below register 0x100, or the camera is busy\n");
         return;
     }
-    bool ok = !http_req_param(req, "v", v, sizeof(v)) ||
-              arducam_sensor_write(s_cam, bank, (uint8_t)reg, (uint8_t)strtoul(v, NULL, 16));
+    bool write = http_req_param(req, "v", v, sizeof(v));
+    if (write) {
+        s_started = false;      /* as in /cam: not a picture from before the write */
+    }
+    bool ok = !write || arducam_sensor_write(s_cam, bank, (uint8_t)reg, (uint8_t)strtoul(v, NULL, 16));
     for (int i = 0; ok && i < count; i++) {
         uint8_t value;
         ok = arducam_sensor_read(s_cam, bank, (uint8_t)(reg + (unsigned)i), &value);

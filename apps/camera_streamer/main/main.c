@@ -313,7 +313,7 @@ static void page_index_raw(http_req_t *req, void *arg)
 
 static void page_stats_camera(http_req_t *req, void *arg)
 {
-    char text[320];
+    char text[400];
     cam_http_stats_t st;
     diag_heap_t heap;
     (void)arg;
@@ -323,9 +323,11 @@ static void page_stats_camera(http_req_t *req, void *arg)
     snprintf(text, sizeof(text),
              "source=%s\nwidth=%d\nheight=%d\nfps=%d\nviewers=%d\n"
              "pictures=%u\nbytes=%u\nlast_picture_bytes=%u\nsource_failures=%u\n"
+             "wait_ms=%u\nread_ms=%u\nsend_ms=%u\nahead=%d\n"
              "heap_free=%u\nheap_lowest=%u\nheap_largest_block=%u\nuptime_ms=%u\n",
              s_source, s_width, s_height, s_fps, st.viewers,
              (unsigned)st.pictures, (unsigned)st.bytes, (unsigned)st.last_bytes, (unsigned)st.failures,
+             st.wait_ms, st.read_ms, st.send_ms, st.ahead,
              (unsigned)heap.free, (unsigned)heap.lowest, (unsigned)heap.largest_block,
              (unsigned)osal_time_ms());
     http_reply_text(req, 200, text);
@@ -380,6 +382,7 @@ static bool start_camera_http(void)
     }
     /* /reg lets a viewer write any register of the sensor: only on request. */
     cam_http_lab(storage_kv_get_int("cam.lab", 0) != 0);
+    cam_http_ahead(storage_kv_get_int("cam.ahead", 1) != 0);
     s_source = jpeg ? "camera-mjpeg" : "camera-raw";
     make_raw_page();
     printf("video: camera, %s, %d x %d, at most %d pictures a second\n",

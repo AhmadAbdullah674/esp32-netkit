@@ -462,6 +462,29 @@ bool arducam_test_pattern(arducam_t *cam, bool on);
 bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes);
 
 /*
+ * The two halves of arducam_capture(), for a caller that has other work
+ * while the sensor makes the picture, such as sending the picture before.
+ *
+ * arducam_capture_start() tells the ArduChip to store the sensor's next
+ * picture and returns at once. The picture that was in the FIFO is gone
+ * from then on, so read it before, to its end if the white balance is
+ * the board's or `denoise` is on. arducam_capture_wait() waits until the
+ * picture is complete and gives its length, as arducam_capture() does.
+ *
+ *     arducam_capture_start(cam);
+ *     ...                                      // up to here: other work
+ *     if (arducam_capture_wait(cam, 1000, &bytes)) {
+ *         arducam_fifo_read(cam, buf, n);
+ *     }
+ *
+ * Both return false as arducam_capture() does; arducam_capture_wait() also
+ * if no picture was started, or if arducam_set_mode() was called since.
+ * A picture that was started and is never waited for does no harm.
+ */
+bool arducam_capture_start(arducam_t *cam);
+bool arducam_capture_wait(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes);
+
+/*
  * The next `len` bytes of the picture in the FIFO. Each call continues
  * where the one before ended. A buffer that starts at an address
  * divisible by 4, with a length divisible by 4, is read without a copy.

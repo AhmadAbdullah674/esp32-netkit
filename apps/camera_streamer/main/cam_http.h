@@ -5,8 +5,10 @@
  * cam_http - the camera's pictures over HTTP, as the camera delivers them.
  *
  * This device only carries the bytes from the camera's memory to the
- * viewer, so a picture can be far larger than this device's memory. Two
- * formats (arducam.h):
+ * viewer, so a picture can be far larger than this device's memory. In a
+ * stream, JPEGs of up to 40 KB are the exception: each is read into this
+ * device's memory first, so that the sensor can make the next picture
+ * while this one is sent (cam_http_ahead()). Two formats (arducam.h):
  *
  *   JPEG, which the sensor compresses itself:
  *     /stream.mjpeg    one JPEG after another, for as long as the viewer
@@ -35,6 +37,8 @@
  *                      More of them: warm, mains (0, 50, 60), expo (0 the
  *                      sensor sets the exposure, 1 the board in whole
  *                      flickers), tnr (0 or 1, the noise filter), linehz.
+ *                      ahead (0 or 1) is cam_http_ahead(), not a limit of
+ *                      the sensor.
  *                      /cam?measure=10 counts the sensor's pictures for 10
  *                      seconds first and adds measured_line_hz, the value
  *                      for the setting cam.linehz; no pictures meanwhile.
@@ -66,6 +70,11 @@ typedef struct {
     uint32_t last_bytes;    /* size of the last one */
     uint32_t failures;      /* pictures the camera did not deliver */
     int viewers;            /* of the stream, now */
+    /* Of the last picture sent, in milliseconds: */
+    uint16_t wait_ms;       /* until the sensor had made it */
+    uint16_t read_ms;       /* reading it into memory; 0 if it went the direct way */
+    uint16_t send_ms;       /* sending it; the direct way reads it meanwhile */
+    bool ahead;             /* it was read into memory and the next one started */
 } cam_http_stats_t;
 
 /*
@@ -90,5 +99,18 @@ void cam_http_reg_handler(http_req_t *req, void *arg);
 
 /* Allow /reg. Off at the start. */
 void cam_http_lab(bool on);
+
+/*
+ * Work one picture ahead in a stream of JPEGs, or do not. On at the
+ * start. With it, a JPEG of up to 40 KB is read into memory whole and
+ * the next picture is started before the first one is sent, so that the
+ * sensor and the network work at the same time. It needs 40 KB of
+ * memory, which cam_http_start() takes for JPEG whether this is on or
+ * not; without that memory, and for larger JPEGs, single pictures and
+ * YUYV, pictures go the direct way. No effect if the stream is limited
+ * to fewer than 4 pictures a second: a picture started ahead would be
+ * old by the time it is sent.
+ */
+void cam_http_ahead(bool on);
 
 void cam_http_get_stats(cam_http_stats_t *stats);
