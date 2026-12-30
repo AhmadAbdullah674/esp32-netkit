@@ -96,7 +96,7 @@ static void picture_size(int *width, int *height)
 
 /* Open the camera and make sure that both of its chips answer. The task
  * that calls this is the one whose core serves the SPI interrupts. */
-static arducam_t *open_camera(void)
+static arducam_t *open_camera(int slow)
 {
     const arducam_config_t cfg = {
         .pin_cs = CAM_PIN_CS, .pin_mosi = CAM_PIN_MOSI, .pin_miso = CAM_PIN_MISO, .pin_sck = CAM_PIN_SCK,
@@ -111,15 +111,17 @@ static arducam_t *open_camera(void)
         arducam_close(cam);
         return NULL;
     }
-    /* Limits for the sensor's exposure, gain and white balance. The
-     * defaults trade pictures a second, of which the sensor makes more
-     * than Wi-Fi carries, for less noise in dim light. */
+    /* Limits for the sensor's exposure, gain and white balance. `slow` is
+     * the default of cam.slow: uncompressed pictures halve the sensor's
+     * clock, because the sensor makes far more of them than Wi-Fi
+     * carries, and at half the clock 1 row a picture had a colour tint
+     * in place of 13 (160 x 120, room light, Wi-Fi off). */
     static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home" };
     char wb[8] = "auto";
     arducam_tune_t tune = {
         .ae_level = (int8_t)storage_kv_get_int("cam.ae", 0),
-        .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 4),
-        .slow = (uint8_t)storage_kv_get_int("cam.slow", 2),
+        .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 8),
+        .slow = (uint8_t)storage_kv_get_int("cam.slow", slow),
         .awb = ARDUCAM_AWB_AUTO,
     };
     storage_kv_get("cam.wb", wb, sizeof(wb));
@@ -151,7 +153,7 @@ static frame_src_t *open_source(void)
     }
     picture_size(&width, &height);
     if (strcmp(src, "camera") == 0) {
-        arducam_t *cam = open_camera();
+        arducam_t *cam = open_camera(2);
         if (cam == NULL) {
             frame_src_set_error("the camera does not answer");
             return NULL;
@@ -337,7 +339,7 @@ static const http_route_t routes_raw[] = {
 static bool start_camera_http(void)
 {
     bool jpeg = s_mode == MODE_MJPEG;
-    arducam_t *cam = open_camera();
+    arducam_t *cam = open_camera(jpeg ? 1 : 2);
     s_width = jpeg ? 640 : 160;
     s_height = jpeg ? 480 : 120;
     picture_size(&s_width, &s_height);
