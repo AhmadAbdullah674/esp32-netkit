@@ -68,7 +68,8 @@ Board settings (the app must call net_provision_serial)
                camera_streamer (port 8090; see tools/frame_server.py)
   set-source [SRC] store where camera_streamer gets its frames (setting video.src):
                this computer's frame server (default), "pattern", "camera",
-               or "camera-mjpeg" (the camera's own JPEGs at /stream.mjpeg)
+               "camera-mjpeg" (the camera's own JPEGs at /stream.mjpeg) or
+               "camera-raw" (its pictures not compressed at /stream.yuv)
   video-check [SECONDS] [frame-server options]
                the video path with this computer at both ends: restarts the board
                (camera_streamer must be flashed), feeds it frames, records its
@@ -452,7 +453,7 @@ s.open(); s.write(b'\x03'); s.flush(); time.sleep(0.3); s.close()" "$PORT"
     set-source)
         # Tell the board where its video frames come from (setting video.src):
         # this computer's frame server by default, or "pattern", "camera",
-        # "camera-mjpeg", or a URL.
+        # "camera-mjpeg", "camera-raw", or a URL.
         PORT="$(find_port)"
         take_board
         SRC="${1:-}"

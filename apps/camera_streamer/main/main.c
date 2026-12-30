@@ -18,7 +18,10 @@
  *     camera                 an Arducam Mini 2MP Plus, through the same pipeline
  *     camera-mjpeg           the same camera, but it makes JPEG pictures itself:
  *                            no pipeline, and the stream is /stream.mjpeg,
- *                            which a browser shows (see mjpeg.h)
+ *                            which a browser shows (see cam_http.h)
+ *     camera-raw             the camera's pictures as they are, not compressed
+ *                            and not packed into anything: YUYV bytes at
+ *                            /stream.yuv and /frame.yuv (see cam_http.h)
  *
  * The camera's pins are the CAM_PIN_ lines below.
  *
@@ -38,9 +41,9 @@
 #include <string.h>
 
 #include "arducam.h"
+#include "cam_http.h"
 #include "diag.h"
 #include "frame_src.h"
-#include "mjpeg.h"
 #include "net_http_server.h"
 #include "net_provision.h"
 #include "net_socket.h"
@@ -69,8 +72,16 @@
 
 static video_pipeline_t *s_video;       /* set once by the video task */
 static const char *s_source = "none";
-static bool s_mjpeg;                    /* video.src is camera-mjpeg: no pipeline */
-static int s_width, s_height, s_fps;    /* of the MJPEG stream */
+/* What video.src asks for. */
+typedef enum {
+    MODE_PIPELINE,      /* frames through the pipeline: /stream.mp4 */
+    MODE_MJPEG,         /* camera-mjpeg: the camera's JPEGs, no pipeline */
+    MODE_RAW,           /* camera-raw: the camera's YUYV pictures, no pipeline */
+} run_mode_t;
+
+static run_mode_t s_mode;
+static int s_width, s_height, s_fps;    /* of the camera's pictures without the pipeline */
+static char s_raw_page[1100];           /* the page at / for camera-raw */
 
 /* ---- The camera -------------------------------------------------------- */
 
@@ -221,7 +232,7 @@ static const http_route_t routes[] = {
     { "GET", "/stats", page_stats, NULL },
 };
 
-/* ---- Web pages with video.src = camera-mjpeg --------------------------- */
+/* ---- Web pages without the pipeline: camera-mjpeg and camera-raw ------- */
 
 static void page_index_mjpeg(http_req_t *req, void *arg)
 {
@@ -234,14 +245,42 @@ static void page_index_mjpeg(http_req_t *req, void *arg)
     http_reply(req, 200, "text/html", page, sizeof(page) - 1);
 }
 
-static void page_stats_mjpeg(http_req_t *req, void *arg)
+/* A browser cannot show YUYV. The page fetches one picture after another
+ * and turns each pair of pixels (Y0 U Y1 V) into two RGB pixels itself. */
+static void make_raw_page(void)
+{
+    snprintf(s_raw_page, sizeof(s_raw_page),
+        "<!doctype html><title>camera_streamer</title>\n"
+        "<h3>camera_streamer: %d x %d, YUYV, not compressed</h3>\n"
+        "<canvas id=\"c\" width=\"%d\" height=\"%d\" style=\"width:640px;image-rendering:pixelated\"></canvas>\n"
+        "<p id=\"t\"></p><p><a href=\"/frame.yuv\">one picture</a> | <a href=\"/stats\">stats</a></p>\n"
+        "<script>\n"
+        "const W=%d,H=%d,g=document.getElementById('c').getContext('2d'),m=g.createImageData(W,H);let n=0;\n"
+        "async function f(){try{\n"
+        "const b=new Uint8Array(await(await fetch('/frame.yuv',{cache:'no-store'})).arrayBuffer());\n"
+        "if(b.length==W*H*2){const d=m.data;for(let i=0,o=0;i<b.length;i+=4){\n"
+        "const u=b[i+1]-128,v=b[i+3]-128;for(let k=0;k<4;k+=2){const y=b[i+k];\n"
+        "d[o++]=y+1.402*v;d[o++]=y-0.344*u-0.714*v;d[o++]=y+1.772*u;d[o++]=255;}}\n"
+        "g.putImageData(m,0,0);document.getElementById('t').textContent=(++n)+' pictures, '+b.length+' bytes each';}\n"
+        "}catch(e){}setTimeout(f,%d);}f();\n"
+        "</script>\n",
+        s_width, s_height, s_width, s_height, s_width, s_height, 1000 / s_fps);
+}
+
+static void page_index_raw(http_req_t *req, void *arg)
+{
+    (void)arg;
+    http_reply(req, 200, "text/html", s_raw_page, strlen(s_raw_page));
+}
+
+static void page_stats_camera(http_req_t *req, void *arg)
 {
     char text[320];
-    mjpeg_stats_t st;
+    cam_http_stats_t st;
     diag_heap_t heap;
     (void)arg;
 
-    mjpeg_get_stats(&st);
+    cam_http_get_stats(&st);
     diag_get_heap(&heap);
     snprintf(text, sizeof(text),
              "source=%s\nwidth=%d\nheight=%d\nfps=%d\nviewers=%d\n"
@@ -256,29 +295,42 @@ static void page_stats_mjpeg(http_req_t *req, void *arg)
 
 static const http_route_t routes_mjpeg[] = {
     { "GET", "/", page_index_mjpeg, NULL },
-    { "GET", "/stream.mjpeg", mjpeg_stream_handler, NULL },
-    { "GET", "/snapshot.jpg", mjpeg_snapshot_handler, NULL },
-    { "GET", "/stats", page_stats_mjpeg, NULL },
+    { "GET", "/stream.mjpeg", cam_http_stream_handler, NULL },
+    { "GET", "/snapshot.jpg", cam_http_picture_handler, NULL },
+    { "GET", "/stats", page_stats_camera, NULL },
 };
 
-/* The camera makes the pictures; all that is left to do here is to set it up. */
-static bool start_mjpeg(void)
+static const http_route_t routes_raw[] = {
+    { "GET", "/", page_index_raw, NULL },
+    { "GET", "/stream.yuv", cam_http_stream_handler, NULL },
+    { "GET", "/frame.yuv", cam_http_picture_handler, NULL },
+    { "GET", "/stats", page_stats_camera, NULL },
+};
+
+/* The camera makes the pictures and cam_http carries them; all that is
+ * left to do here is to set the camera up. JPEGs are small, so they can
+ * be large pictures; a YUYV picture of 160 x 120 is 38 KB already. */
+static bool start_camera_http(void)
 {
+    bool jpeg = s_mode == MODE_MJPEG;
     arducam_t *cam = open_camera();
-    s_width = 640;
-    s_height = 480;
+    s_width = jpeg ? 640 : 160;
+    s_height = jpeg ? 480 : 120;
     picture_size(&s_width, &s_height);
-    s_fps = storage_kv_get_int("video.fps", 10);
+    s_fps = storage_kv_get_int("video.fps", jpeg ? 10 : 5);
     if (cam == NULL) {
         return false;
     }
-    if (!mjpeg_start(cam, s_width, s_height, s_fps)) {
-        printf("camera: %s\n", arducam_last_error());
+    if (s_fps < 1 ||
+        !cam_http_start(cam, jpeg ? ARDUCAM_FORMAT_JPEG : ARDUCAM_FORMAT_YUYV, s_width, s_height, s_fps)) {
+        printf("camera: %s\n", s_fps < 1 ? "video.fps must be 1 or more" : arducam_last_error());
         arducam_close(cam);
         return false;
     }
-    s_source = "camera-mjpeg";
-    printf("video: camera, JPEG, %d x %d, at most %d pictures a second\n", s_width, s_height, s_fps);
+    s_source = jpeg ? "camera-mjpeg" : "camera-raw";
+    make_raw_page();
+    printf("video: camera, %s, %d x %d, at most %d pictures a second\n",
+           jpeg ? "JPEG" : "YUYV not compressed", s_width, s_height, s_fps);
     return true;
 }
 
@@ -303,15 +355,17 @@ void app_main(void)
     net_wifi_get_info(&wifi);
 
     storage_kv_get("video.src", src, sizeof(src));
-    s_mjpeg = strcmp(src, "camera-mjpeg") == 0;
-    if (s_mjpeg ? !start_mjpeg() : stream_http_sink() == NULL) {
+    s_mode = strcmp(src, "camera-mjpeg") == 0 ? MODE_MJPEG
+           : strcmp(src, "camera-raw") == 0 ? MODE_RAW : MODE_PIPELINE;
+    if (s_mode == MODE_PIPELINE ? stream_http_sink() == NULL : !start_camera_http()) {
         printf("video: cannot start\n");
         return;
     }
     const http_server_config_t server = {
-        .routes = s_mjpeg ? routes_mjpeg : routes,
-        .route_count = s_mjpeg ? (int)(sizeof(routes_mjpeg) / sizeof(routes_mjpeg[0]))
-                               : (int)(sizeof(routes) / sizeof(routes[0])),
+        .routes = s_mode == MODE_MJPEG ? routes_mjpeg : s_mode == MODE_RAW ? routes_raw : routes,
+        .route_count = s_mode == MODE_MJPEG ? (int)(sizeof(routes_mjpeg) / sizeof(routes_mjpeg[0]))
+                     : s_mode == MODE_RAW ? (int)(sizeof(routes_raw) / sizeof(routes_raw[0]))
+                     : (int)(sizeof(routes) / sizeof(routes[0])),
         .port = PORT,
         .max_connections = 4,
         .timeout_ms = 3000,             /* a viewer that takes nothing for this long is dropped */
@@ -320,11 +374,12 @@ void app_main(void)
         printf("server: %s\n", net_last_error());
         return;
     }
-    if (!s_mjpeg && !osal_task_create("video", video_task, NULL, VIDEO_STACK, VIDEO_PRIORITY, VIDEO_CORE)) {
+    if (s_mode == MODE_PIPELINE && !osal_task_create("video", video_task, NULL, VIDEO_STACK, VIDEO_PRIORITY, VIDEO_CORE)) {
         printf("video: cannot start the task\n");
         return;
     }
-    printf("STREAM READY http://%s:%d/stream.%s\n", wifi.ip, PORT, s_mjpeg ? "mjpeg" : "mp4");
+    printf("STREAM READY http://%s:%d/stream.%s\n", wifi.ip, PORT,
+           s_mode == MODE_MJPEG ? "mjpeg" : s_mode == MODE_RAW ? "yuv" : "mp4");
 
     for (;;) {
         osal_sleep_ms(10000);
