@@ -20,11 +20,11 @@ idf_component_register(SRCS "app_tests_main.c" "test_osal.c" "test_storage.c" "t
                             "test_net_web.c" "test_routes.c"
                             "test_net_provision.c"
                             "test_net_http_head.c"
-                            "test_video.c" "test_nanopb.c" "test_arducam.c" "test_cam3a.c"
+                            "test_video.c" "test_nanopb.c" "test_arducam.c" "test_cam3a.c" "test_tnr.c"
                        PRIV_REQUIRES unity osal diag storage net_wifi net_socket
                                      net_time net_tls net_http net_ws net_http_server
                                      net_provision
-                                     h264_ipcm fmp4 frame_src video stream_http nanopb arducam cam3a
+                                     h264_ipcm fmp4 frame_src video stream_http nanopb arducam cam3a tnr
                        EMBED_TXTFILES "${certs}/root_ca.pem" "${certs}/board.pem" "${certs}/board.key"
                        WHOLE_ARCHIVE)
 
