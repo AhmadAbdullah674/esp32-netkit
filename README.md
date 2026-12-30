@@ -103,7 +103,7 @@ Each has a README with the commands and the output to expect.
 | [11_protobuf](examples/11_protobuf) | protobuf messages, no network |
 | [12_cpp](examples/12_cpp) | an app in C++: a small web server |
 | [13_ws_h2](examples/13_ws_h2) | three WebSockets on one TCP connection, for servers that support it |
-| [14_camera_probe](examples/14_camera_probe) | is an Arducam Mini 2MP Plus wired correctly: both buses, one picture, the fastest clocks (built, not yet run on a board) |
+| [14_camera_probe](examples/14_camera_probe) | is an Arducam Mini 2MP Plus wired correctly: both buses, one picture, a picture as YUYV and as JPEG, the fastest clocks |
 | [camera_streamer](apps/camera_streamer) | a larger app: live H.264 video over HTTP, from a test pattern or from frames sent by a computer (there is no camera driver yet) |
 
 Examples 05, 06, 07, 09, 10 and 13 talk to a test server on your computer; `run.sh` has a command to start each one.
