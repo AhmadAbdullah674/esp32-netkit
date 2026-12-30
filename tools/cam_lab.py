@@ -151,6 +151,9 @@ class Lab:
         if value is not None and bank == 1 and reg == 0x11:
             raise RuntimeError('Refused: register 0x11 of the sensor is its clock, and a wrong value there '
                                'stops the sensor from taking register writes. Use `set slow=N` for the clock.')
+        if value is not None and reg == 0xFF:
+            raise RuntimeError('Refused: register 0xFF selects the bank, which is the first argument here. '
+                               'Written by hand it would send the next write to the other bank.')
         path = '/reg?b=%d&r=%x&n=%d' % (bank, reg, count)
         if value is not None:
             path += '&v=%x' % value
@@ -415,6 +418,7 @@ DSP_REGS = (0x50, 0x5A, 0x86, 0x87, 0xC2, 0xC3, 0xC7, 0xCC, 0xCD, 0xCE)
 NEW_LIMITS = ('mains', 'tnr', 'expo', 'linehz')     # limits that an older firmware does not have
 
 DRIVER_LINE_HZ = 21168      # the driver's own figure for the lines in a second at the undivided clock
+LINE_HZ_MIN, LINE_HZ_MAX = 14000, 27000           # what the driver takes as cam.linehz
 FRAME_LINES = 336           # lines of one sensor frame without dummy lines
 LONG_DUMMY = 371            # dummy lines of the experiment `longframe`: a frame of 707 lines
 LONG_EXPOSURE = FRAME_LINES + LONG_DUMMY - 1
@@ -489,8 +493,26 @@ def cmd_linerate(lab, args):
         raise RuntimeError('SECONDS is a whole number from 1 to 10.')
     print('Counting the sensor\'s pictures for %d second%s; no pictures can be fetched meanwhile.' % (
         seconds, '' if seconds == 1 else 's'))
-    s = lab.count_lines(seconds)
+    # With the frame at its own length: the result then does not depend on
+    # whether the sensor really adds the lines that `mains` asks for.
+    before = lab.status()
+    mains, expo = before.get('mains', 0), before.get('expo', 0)
+    longer = None
+    try:
+        if mains:
+            longer = lab.count_lines(seconds).get('measured_line_hz')
+            lab.tune(expo=0, mains=0)
+        s = lab.count_lines(seconds)
+    finally:
+        if mains:
+            lab.tune(mains=mains, expo=expo)
     hz, frame_lines, div = need(s, 'measured_line_hz', 'frame_lines', 'clock_div')
+    if longer:
+        # The board multiplies the pictures it counts by the lines it believes a frame has.
+        off = 100.0 * (longer - hz) / hz
+        print('With mains=%d the same count gave %d: %s' % (mains, longer, (
+            'the sensor makes the frame as long as the driver asked.' if abs(off) < 2 else
+            '%.1f %% off, so the sensor does NOT make the frame as long as the driver asked.' % off)))
     if hz <= 0 or frame_lines <= 0:
         raise RuntimeError('The board answered measured_line_hz=%s and frame_lines=%s, which is no measurement.'
                            % (hz, frame_lines))
@@ -504,6 +526,11 @@ def cmd_linerate(lab, args):
         div, frame_lines, hz / float(frame_lines) / div))
     print('One flicker of the lamps is %.1f lines at 60 Hz mains and %.1f lines at 50 Hz mains, '
           'at the clock in use.' % (hz / float(div) / 120, hz / float(div) / 100))
+    if not LINE_HZ_MIN <= hz <= LINE_HZ_MAX:
+        print('Do NOT store this figure: the driver takes %d to %d only, and with another value in '
+              'cam.linehz it refuses all cam. settings at the start. Pictures were probably missed in '
+              'the count; try again.' % (LINE_HZ_MIN, LINE_HZ_MAX))
+        return 1
     print('Store it with: ./run.sh camera_streamer set cam.linehz %d' % hz)
     return 0
 
@@ -516,6 +543,9 @@ def flicker_verdict(s):
     whole = int(round(exposure * 16.0 / flicker))
     if whole >= 1 and abs(exposure - whole * flicker / 16.0) <= 1:
         return 'the exposure is %d whole flicker%s' % (whole, '' if whole == 1 else 's')
+    if s.get('expo') == 1 and s.get('flickers') == 0:
+        return ('the driver sets the exposure (expo=1) and holds it below one flicker, because the '
+                'scene is too bright for a whole one')
     if gain > 16:
         if s.get('expo') == 1:
             return ('the driver sets the exposure (expo=1), but it is not a whole number of flickers: '
