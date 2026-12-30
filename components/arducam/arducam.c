@@ -38,6 +38,7 @@
  */
 #include "arducam.h"
 #include "cam3a.h"
+#include "tnr.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -110,6 +111,13 @@
 #define OV_AWB_B            0xCE
 #define OV_COM3             0x0C            /* sensor bank; which lamp flicker the exposure avoids */
 #define OV_COM3_AUTO        0x3A            /* the sensor finds out by itself whether 50 or 60 Hz */
+#define OV_COM3_60HZ        0x38            /* 60 Hz, and the sensor does not look for itself */
+#define OV_COM3_50HZ        0x3C
+#define OV_COM8             0x13            /* sensor bank; bit 0: the sensor sets the exposure itself */
+#define OV_COM8_AEC         0x01
+#define OV_FLL              0x46            /* sensor bank; lines added to every frame, low 8 bits */
+#define OV_FLH              0x47            /* and the high 8 bits */
+#define OV_COM25            0x4E            /* sensor bank; bits 7:6 and 5:4 are bits 9:8 of BD50 and BD60 */
 #define OV_BD50             0x4F            /* sensor bank; lines of the sensor in 1/100 s */
 #define OV_BD60             0x50            /* sensor bank; lines in 1/120 s */
 #define OV_BD_STEPS         0x5A            /* sensor bank; most steps of BD50 (high half) and BD60, each minus one */
@@ -206,9 +214,25 @@ struct arducam {
     uint16_t width, height; /* of the pictures that were set up */
     uint16_t lines;         /* lines the sensor reads for one picture, with the blank ones */
     uint8_t bd50, bd60;     /* lines in 1/100 s and 1/120 s at the undivided clock */
+    uint8_t readout;        /* which of the sensor's three read-outs: an index for LINE_HZ */
+    uint16_t frame_lines;   /* `lines` and those that `mains` added */
+    uint16_t flicker_x16;   /* with `mains`: lines in one flicker at the clock in use, times 16 */
+    uint16_t line_hz;       /* the line rate the flicker values were worked out from */
+    bool mains_regs;        /* `mains` has written frame and flicker registers since the set-up */
     bool wb_on;             /* the driver balances the colours: see apply_tune() */
     bool wb_cal;            /* arducam_calibrate_wb() found gains: JPEG uses them */
+    bool wb_skip;           /* the picture in the FIFO is not used for the white balance */
+    uint8_t wb_skipped;     /* pictures in a row for which that was so */
+    uint32_t light;         /* gain times exposure at the last picture: see sensor_follow() */
     cam3a_t wb;
+    bool ae_on;             /* the driver sets the exposure (ARDUCAM_AE_FLICKERS) */
+    cam3a_ae_t ae;
+    uint8_t reg04, reg45;   /* these two hold other bits beside the exposure's */
+    bool calibrating;       /* arducam_calibrate_wb() is taking its pictures */
+    bool tnr_on;            /* pictures are filtered as they are read (`denoise`) */
+    tnr_t tnr;
+    uint8_t *tnr_mem;       /* the last picture, for the filter */
+    uint32_t tnr_bytes;
     uint8_t test_and;       /* all answers of the last chip check, ANDed */
     uint8_t test_or;        /* and ORed */
 };
@@ -369,13 +393,20 @@ bool arducam_fifo_read(arducam_t *cam, uint8_t *buf, size_t len)
         /* Every byte of a picture passes here, whoever reads it. */
         cam3a_feed(&cam->wb, picture, all);
     }
+    if (cam->tnr_on) {
+        /* After the white balance has seen the bytes as the sensor sent them. */
+        tnr_feed(&cam->tnr, picture, all);
+    }
     return true;
 }
 
 bool arducam_fifo_rewind(arducam_t *cam)
 {
-    if (cam->wb_on) {
+    if (cam->wb_on && !cam->wb_skip) {
         cam3a_begin(&cam->wb, cam->width, cam->height);     /* the picture comes again */
+    }
+    if (cam->tnr_on) {
+        tnr_rewind(&cam->tnr);
     }
     return arducam_chip_write(cam, ARDUCAM_REG_FIFO, FIFO_REWIND);
 }
@@ -474,7 +505,13 @@ static bool sensor_bank(arducam_t *cam, int bank)
 
 bool arducam_sensor_write(arducam_t *cam, int bank, uint8_t reg, uint8_t value)
 {
-    return sensor_bank(cam, bank) && sensor_raw_write(cam, reg, value);
+    if (!sensor_bank(cam, bank) || !sensor_raw_write(cam, reg, value)) {
+        return false;
+    }
+    if (reg == OV_BANK_SELECT) {
+        cam->bank = -1;         /* the caller changed the bank: select it again for the next call */
+    }
+    return true;
 }
 
 bool arducam_sensor_read(arducam_t *cam, int bank, uint8_t reg, uint8_t *value)
@@ -583,6 +620,7 @@ void arducam_close(arducam_t *cam)
     if (cam->i2c_bus != NULL) {
         i2c_del_master_bus(cam->i2c_bus);
     }
+    free(cam->tnr_mem);
     free(cam);
 }
 
@@ -689,6 +727,57 @@ int arducam_vsync_count(arducam_t *cam, uint32_t ms)
     return count;
 }
 
+/* One stretch of counting, and the most stretches of one measurement. */
+#define RATE_STRETCH_MS     1000
+#define RATE_STRETCHES      16
+
+int32_t arducam_measure_line_rate(arducam_t *cam, uint32_t ms)
+{
+    uint32_t rate[RATE_STRETCHES];      /* pictures in 1000 s, one figure for each stretch */
+    int stretches = 0;
+    if (!cam->mode_set) {
+        set_error("line rate: no pictures are set up");
+        return -1;
+    }
+    /* Each stretch is timed from its first start of a picture to its
+     * last, so it does not matter where in a frame it begins. The middle
+     * one of the stretches' figures is used: a start that was missed,
+     * because another task ran, spoils only its own stretch. Between
+     * stretches the other tasks get their turn. */
+    for (uint32_t done = 0; done + RATE_STRETCH_MS <= ms && stretches < RATE_STRETCHES; done += RATE_STRETCH_MS) {
+        uint64_t end = osal_time_ms() + RATE_STRETCH_MS, first = 0, last = 0;
+        uint32_t starts = 0;
+        bool was_high = true;
+        while (osal_time_ms() < end) {
+            uint8_t status;
+            if (!arducam_chip_read(cam, ARDUCAM_REG_STATUS, &status)) {
+                return -1;
+            }
+            bool high = (status & STATUS_VSYNC) != 0;
+            if (high && !was_high) {
+                last = osal_time_ms();
+                first = starts == 0 ? last : first;
+                starts++;
+            }
+            was_high = high;
+        }
+        if (starts >= 3 && last > first) {
+            uint32_t r = (uint32_t)((uint64_t)(starts - 1) * 1000000u / (last - first));
+            int at = stretches++;
+            for (; at > 0 && rate[at - 1] > r; at--) {
+                rate[at] = rate[at - 1];        /* kept in order */
+            }
+            rate[at] = r;
+        }
+        osal_sleep_ms(20);
+    }
+    if (stretches == 0) {
+        set_error("line rate: the sensor sent too few pictures in %u ms to measure", (unsigned)ms);
+        return -1;
+    }
+    return (int32_t)((uint64_t)rate[stretches / 2] * cam->frame_lines * cam->clock_div / 1000u);
+}
+
 /* ---- Sensor set-up ------------------------------------------------------ */
 
 static bool sensor_table(arducam_t *cam, const uint8_t (*table)[2], int len)
@@ -763,8 +852,8 @@ static void tune_clock(arducam_t *cam, uint8_t *clkrc, uint8_t *pclk)
  * of 29, against about 60 in the other runs, 3 s after
  * arducam_set_mode(). How long it needs was not measured.
  *
- * Not done: the sensor's flicker values (BD50, BD60) are not changed with
- * the clock, so lamps that flicker can leave broad dark bands.
+ * The sensor's flicker values (BD50, BD60) follow the clock: see below,
+ * and apply_mains() for an exposure of whole flickers.
  */
 /* The edges of the brightness the sensor's exposure control accepts
  * (AEW, AEB), for ae_level -2 to 2. Measured at 160 x 120 in one room: a
@@ -777,6 +866,47 @@ static const uint8_t AE_LEVEL[5][2] = {
 };
 #define AE_FAST             0x81            /* VV, as esp32-camera sets it */
 
+/*
+ * The lines the sensor reads in a second at its undivided clock, for its
+ * three read-outs (pictures up to 400 wide, up to 800 wide, and above).
+ * `mains` needs it, to know how many lines one flicker of the lamps lasts.
+ * OmniVision's application notes give 60 pictures a second of 336 lines
+ * and 30 of 672, which is 20160 lines, and 15 of 1248 for the largest
+ * read-out. This board sent 63 a second where the notes say 60, and 31 to
+ * 32 where they say 30 (counted to about one picture a second), so its
+ * clock is taken as 5 % faster than the notes assume. The third figure is
+ * the notes' with the same 5 % and was not measured. A measured figure
+ * replaces these: `line_hz` of arducam_tune_t.
+ */
+static const uint16_t LINE_HZ[3] = { 21168, 21168, 19656 };
+#define LINE_HZ_MIN         14000
+#define LINE_HZ_MAX         27000
+
+/* `mains` makes a frame longer by at most this share of its lines to fit
+ * one more flicker in; where that does not suffice the frame stays. */
+#define DUMMY_MAX_SHARE     8
+
+/* The white balance leaves out a picture when gain times exposure differs
+ * from the last picture's by more than this share: the brightness is
+ * still moving then, and with it which pixels count as white. Never more
+ * than WB_SKIP_MAX pictures in a row, so that a sensor whose values never
+ * stand still cannot stop the white balance. */
+#define LIGHT_MOVING_SHARE  8
+#define WB_SKIP_MAX         4
+
+/* The gain register as a gain times 16: each of the top four bits
+ * doubles; the low four add sixteenths. */
+static unsigned gain_x16(uint8_t reg)
+{
+    unsigned g = 16u + (reg & 0x0Fu);
+    for (int bit = 4; bit < 8; bit++) {
+        if ((reg >> bit) & 1) {
+            g *= 2;
+        }
+    }
+    return g;
+}
+
 static bool write_wb_gains(arducam_t *cam, const cam3a_gains_t *g, bool all)
 {
     return arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_R, g->r) &&
@@ -784,7 +914,139 @@ static bool write_wb_gains(arducam_t *cam, const cam3a_gains_t *g, bool all)
            arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_B, g->b);
 }
 
-static bool apply_tune(arducam_t *cam)
+/*
+ * `mains` 50 or 60: the exposure is to last whole flickers of the lamps.
+ * Written from the sensor's documents in December 2026 and not yet run on
+ * a camera.
+ *
+ * The longest exposure is one line less than the frame, and the frame of
+ * the smallest read-out (336 lines) is 3.8 flickers of a 60 Hz lamp at
+ * half the clock, if the board's 63 pictures a second hold. The sensor
+ * keeps to whole flickers only while the light suffices; in a dim room it
+ * went to 335 lines, where up to 5 % of the lamp's swing stays in the
+ * picture as soft moving bands (calculated). So the frame is made longer
+ * by lines in which the sensor reads nothing (FLL, FLH), until the whole
+ * number of flickers nearest to the frame fits with one line to spare: 18
+ * lines for 4 flickers there, which costs 5 % of the pictures a second.
+ * BD50 and BD60 get the lines of one flicker from the line rate and the
+ * divided clock, and COM3 the mains frequency as given, because a sensor
+ * that has guessed the other one keeps to the wrong multiple.
+ *
+ * Not known: whether the sensor's own exposure control uses the added
+ * lines. OmniVision's notes say only that the longest exposure "is
+ * changed" by them. arducam_get_status() shows it; ARDUCAM_AE_FLICKERS is
+ * for the case that it does not.
+ */
+static bool apply_mains(arducam_t *cam)
+{
+    const arducam_tune_t *t = &cam->tune;
+    uint32_t div = cam->clock_div, lines = cam->lines;
+    /* Lines in one flicker at the clock in use, times 16. */
+    uint32_t f50 = cam->line_hz * 16u / (100u * div), f60 = cam->line_hz * 16u / (120u * div);
+    uint32_t flicker = t->mains == 50 ? f50 : f60;
+
+    uint32_t count = (lines * 16u + flicker / 2u) / flicker;
+    count = count > 0 ? count : 1;
+    uint32_t frame = (count * flicker + 15u) / 16u + 1u;
+    if (frame < lines || frame > lines + lines / DUMMY_MAX_SHARE) {
+        frame = lines;
+    }
+    uint32_t dummy = frame - lines;
+    uint32_t bd50 = (f50 + 8u) / 16u, bd60 = (f60 + 8u) / 16u;
+    uint32_t steps50 = (frame - 1u) * 16u / f50, steps60 = (frame - 1u) * 16u / f60;
+    steps50 = steps50 < 1 ? 1 : steps50 > 16 ? 16 : steps50;
+    steps60 = steps60 < 1 ? 1 : steps60 > 16 ? 16 : steps60;
+
+    uint8_t com25;
+    cam->mains_regs = true;         /* also if a write below fails: `mains` 0 then undoes them */
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_COM25, &com25) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_FLL, (uint8_t)dummy) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_FLH, (uint8_t)(dummy >> 8)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM25,
+                              (uint8_t)((com25 & 0x0F) | ((bd50 >> 8) & 3u) << 6 | ((bd60 >> 8) & 3u) << 4)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_BD50, (uint8_t)bd50) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_BD60, (uint8_t)bd60) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_BD_STEPS,
+                              (uint8_t)(((steps50 - 1u) << 4) | (steps60 - 1u))) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM3, t->mains == 50 ? OV_COM3_50HZ : OV_COM3_60HZ)) {
+        return false;
+    }
+    cam->frame_lines = (uint16_t)frame;
+    cam->flicker_x16 = (uint16_t)flicker;
+    return true;
+}
+
+/* The exposure in lines. Registers 0x45 and 0x04 hold other bits too, and
+ * the order is the application notes': highest bits first. */
+static bool write_exposure(arducam_t *cam, unsigned lines)
+{
+    uint8_t reg45 = (uint8_t)((cam->reg45 & 0xC0) | ((lines >> 10) & 0x3F));
+    uint8_t reg04 = (uint8_t)((cam->reg04 & 0xFC) | (lines & 0x03));
+    if ((reg45 != cam->reg45 && !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_REG45, reg45)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_AEC, (uint8_t)(lines >> 2)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_REG04, reg04)) {
+        return false;
+    }
+    cam->reg45 = reg45;
+    cam->reg04 = reg04;
+    return true;
+}
+
+/*
+ * ARDUCAM_AE_FLICKERS: the sensor's own exposure control is switched off
+ * (COM8 bit 0) and its gain control stays on; cam3a's rules choose the
+ * exposure, one decision for each arducam_capture() (sensor_follow()).
+ * Not yet run on a camera, and not known: whether the sensor's gain
+ * control behaves when it runs alone.
+ */
+static bool apply_ae(arducam_t *cam)
+{
+    bool on = cam->tune.ae == ARDUCAM_AE_FLICKERS && cam->flicker_x16 != 0;
+    uint8_t com8;
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_COM8, &com8)) {
+        return false;
+    }
+    uint8_t want = on ? (uint8_t)(com8 & ~OV_COM8_AEC) : (uint8_t)(com8 | OV_COM8_AEC);
+    if (want != com8 && !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM8, want)) {
+        return false;
+    }
+    unsigned longest = cam->frame_lines - 1u;
+    if (on && (!cam->ae_on || cam->ae.flicker_x16 != cam->flicker_x16 || cam->ae.max_lines != longest)) {
+        /* A new start: the longest exposure of whole flickers. */
+        cam3a_ae_init(&cam->ae, cam->flicker_x16, longest);
+        if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_REG04, &cam->reg04) ||
+            !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_REG45, &cam->reg45) ||
+            !write_exposure(cam, cam->ae.lines)) {
+            return false;
+        }
+    }
+    cam->ae_on = on;
+    return true;
+}
+
+/* `denoise`: the memory for the last picture is held only while pictures
+ * are filtered. Without the memory the pictures pass as they are. */
+static void apply_denoise(arducam_t *cam)
+{
+    uint32_t bytes = (uint32_t)cam->width * cam->height * 2u;
+    bool want = cam->tune.denoise != 0 && cam->yuyv && !cam->calibrating && bytes <= ARDUCAM_DENOISE_MAX_BYTES;
+    cam->tnr_on = false;
+    if (want && (cam->tnr_mem == NULL || cam->tnr_bytes != bytes)) {
+        free(cam->tnr_mem);
+        cam->tnr_mem = malloc(bytes);
+        cam->tnr_bytes = bytes;
+    }
+    if (!want || cam->tnr_mem == NULL) {
+        free(cam->tnr_mem);
+        cam->tnr_mem = NULL;
+        return;
+    }
+    /* Also after a change of the limits: the next picture passes as it is. */
+    tnr_init(&cam->tnr, cam->tnr_mem, cam->width, cam->height);
+    cam->tnr_on = true;
+}
+
+static bool apply_sensor_tune(arducam_t *cam)
 {
     const arducam_tune_t *t = &cam->tune;
     uint8_t com9, awb;
@@ -806,7 +1068,24 @@ static bool apply_tune(arducam_t *cam)
      * (CA, A8 and 23 at 30 pictures a second, 65, 54 and 57 at 15). COM3
      * as in the same notes: the sensor finds out by itself whether the
      * lamps are on 50 or 60 Hz. */
-    if (cam->lines != 0) {
+    cam->line_hz = t->line_hz != 0 ? t->line_hz : LINE_HZ[cam->readout];
+    if (cam->lines != 0 && t->mains != 0) {
+        if (!apply_mains(cam)) {
+            return false;
+        }
+    } else if (cam->lines != 0) {
+        /* Back from `mains`: the frame gets its own length again. */
+        uint8_t com25;
+        if (cam->mains_regs &&
+            (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_COM25, &com25) ||
+             !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM25, (uint8_t)(com25 & 0x0F)) ||
+             !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_FLL, 0x00) ||
+             !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_FLH, 0x00))) {
+            return false;
+        }
+        cam->mains_regs = false;
+        cam->frame_lines = cam->lines;
+        cam->flicker_x16 = 0;
         int bd50 = cam->bd50 / cam->clock_div, bd60 = cam->bd60 / cam->clock_div;
         int steps50 = cam->lines / bd50, steps60 = cam->lines / bd60;
         steps50 = steps50 > 16 ? 16 : steps50;
@@ -827,8 +1106,9 @@ static bool apply_tune(arducam_t *cam)
         return false;
     }
     cam->wb_on = t->awb == ARDUCAM_AWB_AUTO && cam->yuyv;
-    /* JPEG: the gains of arducam_calibrate_wb(), and only if it was called. */
-    bool fixed = t->awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal;
+    /* JPEG: the gains of arducam_calibrate_wb(), and only if it was called.
+     * ARDUCAM_AWB_HOLD: the gains as they are, in both formats. */
+    bool fixed = (t->awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal) || t->awb == ARDUCAM_AWB_HOLD;
     if (t->awb == ARDUCAM_AWB_SENSOR || (t->awb == ARDUCAM_AWB_AUTO && !cam->wb_on && !fixed)) {
         return arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, (uint8_t)(awb & ~OV_AWB_MANUAL));
     }
@@ -840,6 +1120,60 @@ static bool apply_tune(arducam_t *cam)
     }
     return arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_AWB_CTRL, (uint8_t)(awb | OV_AWB_MANUAL)) &&
            write_wb_gains(cam, &gains, true);
+}
+
+static bool apply_tune(arducam_t *cam)
+{
+    if (!apply_sensor_tune(cam) || !apply_ae(cam)) {
+        return false;
+    }
+    apply_denoise(cam);
+    return true;
+}
+
+/*
+ * Before each picture: what the sensor's control stands at, for the two
+ * things the driver decides picture by picture. Two or three register
+ * reads, and nothing at all unless one of the two is on.
+ */
+static bool sensor_follow(arducam_t *cam)
+{
+    uint8_t gain, aec, yavg;
+    cam->wb_skip = false;
+    if (!cam->ae_on && !cam->wb_on) {
+        return true;
+    }
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_GAIN, &gain) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_AEC, &aec)) {
+        /* For the white balance alone this is no reason to take no picture. */
+        cam->light = 0;
+        return !cam->ae_on;
+    }
+    unsigned g = gain_x16(gain), lines = (unsigned)aec * 4u + 1u;
+    if (cam->ae_on) {
+        /* Too dark or too bright as the sensor's own gain control sees it:
+         * it wants its brightness reading between AEB and AEW. */
+        const uint8_t *level = AE_LEVEL[cam->tune.ae_level + 2];
+        if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_YAVG, &yavg)) {
+            return false;
+        }
+        int bright = yavg > level[0] ? 1 : yavg < level[1] ? -1 : 0;
+        if (cam3a_ae_step(&cam->ae, g, cam->tune.gain_max * 16u, bright) && !write_exposure(cam, cam->ae.lines)) {
+            return false;
+        }
+        lines = cam->ae.lines;
+    }
+    /* White balance: not from a picture whose brightness is still moving. */
+    uint32_t light = g * lines, was = cam->light;
+    uint32_t moved = light > was ? light - was : was - light;
+    cam->light = light;
+    if (cam->wb_on && was != 0 && moved * LIGHT_MOVING_SHARE > was && cam->wb_skipped < WB_SKIP_MAX) {
+        cam->wb_skip = true;
+        cam->wb_skipped++;
+    } else {
+        cam->wb_skipped = 0;
+    }
+    return true;
 }
 
 /* Set the sensor up. read_width: the read-out is chosen as for a picture
@@ -881,12 +1215,14 @@ static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int
         max_x = 400;
         max_y = 296;
         lines = 336, bd50 = 0xCA, bd60 = 0xA8;
+        cam->readout = 0;
     } else if (read_width <= 800) {
         mode = ov2640_settings_to_svga;
         mode_len = ESP_TABLE_LEN(ov2640_settings_to_svga);
         max_x = 800;
         max_y = 600;
         lines = 672, bd50 = 0xCA, bd60 = 0xA8;
+        cam->readout = 1;
     } else {
         mode = ov2640_settings_to_uxga;
         mode_len = ESP_TABLE_LEN(ov2640_settings_to_uxga);
@@ -894,6 +1230,7 @@ static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int
         max_y = 1200;
         pclk = 12;
         lines = 1248, bd50 = 0xBB, bd60 = 0x9C;
+        cam->readout = 2;
     }
     uint8_t clkrc = JPEG_CLKRC;
     if (format == ARDUCAM_FORMAT_YUYV) {
@@ -923,9 +1260,16 @@ static bool sensor_setup(arducam_t *cam, arducam_format_t format, int width, int
 
     cam->mode_set = false;
     cam->wb_on = false;
+    cam->wb_skip = false;
+    cam->light = 0;
+    cam->ae_on = false;         /* the reset below undoes what these two wrote */
+    cam->mains_regs = false;
+    cam->tnr_on = false;
     cam->width = (uint16_t)width;
     cam->height = (uint16_t)height;
     cam->lines = (uint16_t)lines;
+    cam->frame_lines = (uint16_t)lines;
+    cam->flicker_x16 = 0;
     cam->bd50 = (uint8_t)bd50;
     cam->bd60 = (uint8_t)bd60;
     cam->yuyv = format == ARDUCAM_FORMAT_YUYV;
@@ -971,10 +1315,21 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
 bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
 {
     if (tune->ae_level < -2 || tune->ae_level > 2 || gain_code(tune->gain_max) < 0 ||
-        (tune->slow != 1 && tune->slow != 2 && tune->slow != 4) || tune->awb > ARDUCAM_AWB_SENSOR ||
-        tune->warm > 4) {
-        set_error("tune: the brightness must be -2 to 2, the highest gain 2, 4, 8, 16, 32, 64 or 128, "
-                  "slow 1, 2 or 4, the white balance one of ARDUCAM_AWB_... and warm 0 to 4");
+        (tune->slow != 1 && tune->slow != 2 && tune->slow != 4)) {
+        set_error("tune: the brightness must be -2 to 2, the highest gain 2, 4, 8, 16, 32, 64 or 128, slow 1, 2 or 4");
+        return false;
+    }
+    if (tune->awb > ARDUCAM_AWB_HOLD || tune->warm > 4 || tune->denoise > 1) {
+        set_error("tune: the white balance must be one of ARDUCAM_AWB_..., warm 0 to 4 and denoise 0 or 1");
+        return false;
+    }
+    if ((tune->mains != 0 && tune->mains != 50 && tune->mains != 60) ||
+        (tune->line_hz != 0 && (tune->line_hz < LINE_HZ_MIN || tune->line_hz > LINE_HZ_MAX))) {
+        set_error("tune: mains must be 0, 50 or 60, and line_hz 0 or %d to %d", LINE_HZ_MIN, LINE_HZ_MAX);
+        return false;
+    }
+    if (tune->ae > ARDUCAM_AE_FLICKERS || (tune->ae == ARDUCAM_AE_FLICKERS && tune->mains == 0)) {
+        set_error("tune: ae must be one of ARDUCAM_AE_..., and ARDUCAM_AE_FLICKERS needs mains 50 or 60");
         return false;
     }
     cam->tune = *tune;
@@ -1005,19 +1360,18 @@ bool arducam_get_status(arducam_t *cam, arducam_status_t *status)
         !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_YAVG, &yavg)) {
         return false;
     }
-    /* Each of the top four bits doubles; the low four add sixteenths. */
-    unsigned g = 16u + (gain & 0x0Fu);
-    for (int bit = 4; bit < 8; bit++) {
-        if ((gain >> bit) & 1) {
-            g *= 2;
-        }
-    }
-    status->gain_x16 = (uint16_t)g;
+    status->gain_x16 = (uint16_t)gain_x16(gain);
     status->exposure = (uint16_t)(((reg45 & 0x3Fu) << 10) | ((unsigned)aec << 2) | (reg04 & 0x03u));
     status->luma = yavg;
     status->clock_div = cam->clock_div;
+    status->denoise = cam->tnr_on;
+    status->flickers = cam->ae_on ? cam->ae.flickers : 0;
+    status->frame_lines = cam->frame_lines;
+    status->flicker_x16 = cam->flicker_x16;
+    status->line_hz = cam->line_hz;
     status->wb_r = status->wb_b = status->wb_state = 0;
-    if (cam->wb_on || (cam->tune.awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal)) {
+    if (cam->wb_on || cam->tune.awb == ARDUCAM_AWB_HOLD ||
+        (cam->tune.awb == ARDUCAM_AWB_AUTO && !cam->yuyv && cam->wb_cal)) {
         cam3a_gains_t gains;
         cam3a_get_gains(&cam->wb, &gains);
         status->wb_r = gains.r;
@@ -1045,6 +1399,9 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
      * New gains go to the sensor before the next picture starts. */
     cam3a_gains_t gains;
     if (cam->wb_on && cam3a_end(&cam->wb, &gains) && !write_wb_gains(cam, &gains, false)) {
+        return false;
+    }
+    if (!sensor_follow(cam)) {
         return false;
     }
     /* One picture for each start; clear the "done" flag of the last one. */
@@ -1086,8 +1443,11 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
     if (bytes != NULL) {
         *bytes = len - FIFO_EXTRA;
     }
-    if (cam->wb_on) {
+    if (cam->wb_on && !cam->wb_skip) {
         cam3a_begin(&cam->wb, cam->width, cam->height);
+    }
+    if (cam->tnr_on) {
+        tnr_begin(&cam->tnr);
     }
     return true;
 }
@@ -1119,7 +1479,9 @@ bool arducam_calibrate_wb(arducam_t *cam, uint32_t timeout_ms)
         set_error("calibrate: the white balance is not ARDUCAM_AWB_AUTO");
         return false;
     }
+    cam->calibrating = true;        /* these pictures are not filtered */
     if (!sensor_setup(cam, ARDUCAM_FORMAT_YUYV, cal_w, cal_h, was_set ? width : cal_w)) {
+        cam->calibrating = false;
         return false;
     }
     uint64_t end = osal_time_ms() + timeout_ms;
@@ -1140,12 +1502,16 @@ bool arducam_calibrate_wb(arducam_t *cam, uint32_t timeout_ms)
         if (!ok) {
             break;
         }
+        if (cam->wb_skip) {
+            continue;           /* left out, because the brightness still moved: it says nothing */
+        }
         cam3a_get_gains(&cam->wb, &now);
         bool same = now.r == last.r && now.b == last.b;
         calm = same && cam3a_state(&cam->wb) == CAM3A_TRACK ? calm + 1 : 0;
         last = now;
     }
     bool found = calm >= CAL_CALM;
+    cam->calibrating = false;
     if (found) {
         cam->wb_cal = true;
     }

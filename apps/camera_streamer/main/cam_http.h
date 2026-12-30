@@ -32,6 +32,12 @@
  *                      control arrived at, as lines of name=value.
  *                      /cam?slow=4&ae=-1&gain=8&wb=0 changes limits first;
  *                      wb is a number, 0 for automatic (arducam_awb_t).
+ *                      More of them: warm, mains (0, 50, 60), expo (0 the
+ *                      sensor sets the exposure, 1 the board in whole
+ *                      flickers), tnr (0 or 1, the noise filter), linehz.
+ *                      /cam?measure=10 counts the sensor's pictures for 10
+ *                      seconds first and adds measured_line_hz, the value
+ *                      for the setting cam.linehz; no pictures meanwhile.
  *                      /cam?reset=1 sets the sensor up again first, which
  *                      undoes what was written through /reg.
  *                      /cam?calibrate=1 finds the white balance for JPEG
@@ -41,7 +47,8 @@
  *                      (0 DSP, 1 sensor), r the register. &v=e5 writes
  *                      it first, &n=16 reads that many in a row. Only
  *                      after cam_http_lab(true): a wrong value can stop
- *                      the sensor until the next reset.
+ *                      the sensor until the next reset. The sensor's clock
+ *                      (0x11) and the bank register (0xFF) are refused.
  * A single picture (/frame.yuv, /snapshot.jpg) also carries the gain,
  * exposure and brightness the sensor had in the header "X-Cam".
  */

@@ -76,8 +76,9 @@ static sent_t send_picture(http_req_t *req, bool part)
         arducam_status_t st = { 0 };
         arducam_get_status(s_cam, &st);
         snprintf(head, sizeof(head),
-                 "Cache-Control: no-store\r\nX-Cam: gain_x16=%u exposure=%u luma=%u clock_div=%u wb_r=%u wb_b=%u wb_state=%u\r\n",
-                 st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state);
+                 "Cache-Control: no-store\r\nX-Cam: gain_x16=%u exposure=%u luma=%u clock_div=%u wb_r=%u wb_b=%u "
+                 "wb_state=%u tnr_on=%u\r\n",
+                 st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state, st.denoise);
     }
     /* A YUYV picture of another length would shift every picture after
      * it in a stream that has nothing between its pictures. */
@@ -190,8 +191,10 @@ void cam_http_lab(bool on)
 
 void cam_http_tune_handler(http_req_t *req, void *arg)
 {
-    static const char *const NAME[] = { "slow", "ae", "gain", "wb", "warm" };
-    char value[12], text[224];
+    static const char *const NAME[] = { "slow", "ae", "gain", "wb", "warm", "mains", "expo", "tnr", "linehz" };
+    enum { NAMES = sizeof(NAME) / sizeof(NAME[0]) };
+    char value[12], text[448];
+    long measured = -1;
     arducam_tune_t tune;
     arducam_status_t st = { 0 };
     (void)arg;
@@ -215,24 +218,45 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         http_reply_text(req, 502, text);
         return;
     }
+    /* measure=SECONDS: count the sensor's pictures for that long, for the
+     * setting cam.linehz. No picture can be taken meanwhile. */
+    if (http_req_param(req, "measure", value, sizeof(value))) {
+        int seconds = atoi(value);
+        measured = seconds >= 1 && seconds <= 10 ? arducam_measure_line_rate(s_cam, (uint32_t)seconds * 1000u) : -1;
+        if (measured < 0) {
+            snprintf(text, sizeof(text), "not measured: measure is 1 to 10 seconds. %s\n",
+                     seconds >= 1 && seconds <= 10 ? arducam_last_error() : "");
+            osal_mutex_unlock(s_lock);
+            http_reply_text(req, seconds >= 1 && seconds <= 10 ? 502 : 400, text);
+            return;
+        }
+    }
     arducam_get_tune(s_cam, &tune);
-    int now[5] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm };
+    int now[NAMES] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm,
+                       tune.mains, tune.ae, tune.denoise, tune.line_hz };
     bool change = false, ok = true;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < NAMES; i++) {
         if (http_req_param(req, NAME[i], value, sizeof(value))) {
             char *end;
             long n = strtol(value, &end, 10);
-            ok = ok && end != value && *end == '\0' && n >= -128 && n <= 255;
+            /* The last one is a line rate; all others fit a byte. */
+            ok = ok && end != value && *end == '\0' && n >= -128 && n <= (i == NAMES - 1 ? 65535 : 255);
             now[i] = (int)n;
             change = true;
         }
     }
     if (ok && change) {
-        tune = (arducam_tune_t){ (int8_t)now[1], (uint8_t)now[2], (uint8_t)now[0], (uint8_t)now[3], (uint8_t)now[4] };
+        tune = (arducam_tune_t){
+            .ae_level = (int8_t)now[1], .gain_max = (uint8_t)now[2], .slow = (uint8_t)now[0],
+            .awb = (uint8_t)now[3], .warm = (uint8_t)now[4], .mains = (uint8_t)now[5],
+            .ae = (uint8_t)now[6], .denoise = (uint8_t)now[7], .line_hz = (uint16_t)now[8],
+        };
         ok = now[1] >= -2 && now[1] <= 2 && arducam_set_tune(s_cam, &tune);
     }
     if (!ok) {
-        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 5; warm 0 to 4. %s\n",
+        snprintf(text, sizeof(text),
+                 "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 6; warm 0 to 4; mains 0, 50 or 60; "
+                 "expo 0 or 1; tnr 0 or 1; linehz 0 or 14000 to 27000. %s\n",
                  change ? arducam_last_error() : "");
         osal_mutex_unlock(s_lock);
         http_reply_text(req, 400, text);
@@ -240,11 +264,18 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
     }
     bool read = arducam_get_status(s_cam, &st);
     osal_mutex_unlock(s_lock);
-    snprintf(text, sizeof(text),
-             "slow=%d\nae=%d\ngain=%d\nwb=%d\nwarm=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
-             "wb_r=%u\nwb_b=%u\nwb_state=%u\n",
-             tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm, read ? "ok" : "no answer",
-             st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state);
+    int len = snprintf(text, sizeof(text),
+             "slow=%d\nae=%d\ngain=%d\nwb=%d\nwarm=%d\nmains=%d\nexpo=%d\ntnr=%d\nlinehz=%u\n"
+             "sensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
+             "wb_r=%u\nwb_b=%u\nwb_state=%u\n"
+             "frame_lines=%u\nflicker_x16=%u\nflickers=%u\nline_hz=%u\ntnr_on=%u\n",
+             tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm, tune.mains, tune.ae, tune.denoise,
+             tune.line_hz, read ? "ok" : "no answer",
+             st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state,
+             st.frame_lines, st.flicker_x16, st.flickers, st.line_hz, st.denoise);
+    if (measured >= 0 && len > 0 && len < (int)sizeof(text)) {
+        snprintf(text + len, sizeof(text) - (size_t)len, "measured_line_hz=%ld\n", measured);
+    }
     http_reply_text(req, 200, text);
 }
 
@@ -262,6 +293,13 @@ void cam_http_reg_handler(http_req_t *req, void *arg)
     }
     int bank = atoi(b), count = http_req_param(req, "n", n, sizeof(n)) ? atoi(n) : 1, len = 0;
     unsigned reg = (unsigned)strtoul(r, NULL, 16);
+    /* Two registers are not written here. 0xFF selects the bank, which is
+     * the parameter b. 0x11 of the sensor is its clock: divided by 8
+     * (0x07) the sensor took no more register writes. */
+    if (http_req_param(req, "v", v, sizeof(v)) && (reg == 0xFF || (bank == ARDUCAM_BANK_SENSOR && reg == 0x11))) {
+        http_reply_text(req, 400, "not written: the bank is the parameter b, and the sensor's clock is /cam?slow=\n");
+        return;
+    }
     if (count < 1 || count > 64 || reg + (unsigned)count > 256 || !osal_mutex_lock(s_lock, LOCK_TIMEOUT_MS)) {
         http_reply_text(req, 400, "n is 1 to 64 and must stay below register 0x100, or the camera is busy\n");
         return;

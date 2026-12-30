@@ -25,6 +25,9 @@
  *
  * The camera's pins are the CAM_PIN_ lines below.
  *
+ * The camera's own settings (cam.slow, cam.mains, cam.tnr and the others)
+ * are in the README.
+ *
  * Other settings: video.size (default 160x120; 640x480 for camera-mjpeg)
  * and video.fps (5; 10 for camera-mjpeg) for the test pattern and the
  * camera, video.skip (1: send only what changed between key pictures),
@@ -95,8 +98,9 @@ static void picture_size(int *width, int *height)
 }
 
 /* Open the camera and make sure that both of its chips answer. The task
- * that calls this is the one whose core serves the SPI interrupts. */
-static arducam_t *open_camera(int slow)
+ * that calls this is the one whose core serves the SPI interrupts.
+ * yuyv: the pictures will be uncompressed, which decides the defaults. */
+static arducam_t *open_camera(bool yuyv)
 {
     const arducam_config_t cfg = {
         .pin_cs = CAM_PIN_CS, .pin_mosi = CAM_PIN_MOSI, .pin_miso = CAM_PIN_MISO, .pin_sck = CAM_PIN_SCK,
@@ -111,19 +115,25 @@ static arducam_t *open_camera(int slow)
         arducam_close(cam);
         return NULL;
     }
-    /* Limits for the sensor's exposure, gain and white balance. `slow` is
-     * the default of cam.slow: uncompressed pictures halve the sensor's
-     * clock, because the sensor makes far more of them than Wi-Fi
-     * carries, and at half the clock 1 row a picture had a colour tint
-     * in place of 13 (160 x 120, room light, Wi-Fi off). */
-    static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home", "sensor" };
+    /* Limits for the sensor's exposure, gain and white balance.
+     * Uncompressed pictures halve the sensor's clock by default, because
+     * the sensor makes far more of them than Wi-Fi carries, and at half
+     * the clock 1 row a picture had a colour tint in place of 13
+     * (160 x 120, room light, Wi-Fi off). They also get an exposure of
+     * whole flickers of 60 Hz lamps and the noise filter; neither has run
+     * on a camera yet. JPEG stays as it was measured. */
+    static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home", "sensor", "hold" };
     char wb[8] = "auto";
     arducam_tune_t tune = {
         .ae_level = (int8_t)storage_kv_get_int("cam.ae", 0),
         .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 8),
-        .slow = (uint8_t)storage_kv_get_int("cam.slow", slow),
+        .slow = (uint8_t)storage_kv_get_int("cam.slow", yuyv ? 2 : 1),
         .awb = ARDUCAM_AWB_AUTO,
         .warm = (uint8_t)storage_kv_get_int("cam.warm", 0),
+        .mains = (uint8_t)storage_kv_get_int("cam.mains", yuyv ? 60 : 0),
+        .ae = (uint8_t)storage_kv_get_int("cam.expo", 0),
+        .denoise = (uint8_t)storage_kv_get_int("cam.tnr", yuyv ? 1 : 0),
+        .line_hz = (uint16_t)storage_kv_get_int("cam.linehz", 0),
     };
     storage_kv_get("cam.wb", wb, sizeof(wb));
     for (int i = 0; i < (int)(sizeof(WB) / sizeof(WB[0])); i++) {
@@ -132,11 +142,12 @@ static arducam_t *open_camera(int slow)
         }
     }
     if (!arducam_set_tune(cam, &tune)) {
-        printf("camera: cam.ae, cam.gain, cam.slow, cam.wb or cam.warm is not usable, the sensor's defaults stay: %s\n",
-               arducam_last_error());
+        printf("camera: a cam. setting is not usable, the sensor's defaults stay: %s\n", arducam_last_error());
     } else {
         printf("camera: brightness %d, gain up to %d, clock slowed %d times, white balance %s, warm %d\n",
                tune.ae_level, tune.gain_max, tune.slow, WB[tune.awb], tune.warm);
+        printf("camera: mains %d Hz, exposure set by the %s, noise filter %s\n",
+               tune.mains, tune.ae == ARDUCAM_AE_FLICKERS ? "board" : "sensor", tune.denoise ? "on" : "off");
     }
     return cam;
 }
@@ -154,7 +165,7 @@ static frame_src_t *open_source(void)
     }
     picture_size(&width, &height);
     if (strcmp(src, "camera") == 0) {
-        arducam_t *cam = open_camera(2);
+        arducam_t *cam = open_camera(true);
         if (cam == NULL) {
             frame_src_set_error("the camera does not answer");
             return NULL;
@@ -344,7 +355,7 @@ static const http_route_t routes_raw[] = {
 static bool start_camera_http(void)
 {
     bool jpeg = s_mode == MODE_MJPEG;
-    arducam_t *cam = open_camera(jpeg ? 1 : 2);
+    arducam_t *cam = open_camera(!jpeg);
     s_width = jpeg ? 640 : 160;
     s_height = jpeg ? 480 : 120;
     picture_size(&s_width, &s_height);

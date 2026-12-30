@@ -39,9 +39,8 @@
  *     arducam_close(cam);
  *
  * This version covers the two buses, the identity of both chips, picture
- * size and format, one capture and reading the FIFO. Settings for
- * exposure and white balance are not written yet; the sensor controls
- * both by itself.
+ * size and format, one capture and reading the FIFO, and limits for the
+ * sensor's exposure, gain and white balance (arducam_set_tune()).
  *
  * Recommended settings. All were measured on an ESP32 DevKit V1 with
  * jumper wires, in December 2026; "not tried" means exactly that.
@@ -93,6 +92,13 @@
  *   31 pictures a second in place of 63) or slow 4 (0.1, 16 a second).
  *   Leave gain_max at 8, ae_level at 0 and awb on ARDUCAM_AWB_AUTO
  *   unless the pictures give a reason. More light helps as well.
+ *
+ *   Not yet run on a camera (written in December 2026 from the sensor's
+ *   documents, with the logic tried on a computer): `mains` 50 or 60,
+ *   which makes the exposure last whole flickers of the lamps; `ae`
+ *   ARDUCAM_AE_FLICKERS, for the case that the sensor does not do that by
+ *   itself; `denoise`, which mixes each small YUYV picture with the one
+ *   before it; and ARDUCAM_AWB_HOLD. All are off unless asked for.
  *
  *   Do not write the sensor's clock register (0x11) yourself. Faster
  *   than this driver sets it, YUYV pictures arrive with wrong bytes;
@@ -281,7 +287,27 @@ typedef enum {
                                average for grey, so a large coloured object tints the rest:
                                with two red boxes in view a white wall came out as R 149,
                                G 169, B 158 */
+    ARDUCAM_AWB_HOLD,       /* the gains that ARDUCAM_AWB_AUTO arrived at, fixed from now on
+                               (those of a room's LED lamps if it never ran). For a scene
+                               of one pale colour, such as a beige wall, which the automatic
+                               balance cannot tell from a white wall in warm light and
+                               slowly turns grey: balance on something white, then hold */
 } arducam_awb_t;
+
+typedef enum {
+    ARDUCAM_AE_SENSOR,      /* the sensor sets exposure and gain by itself */
+    ARDUCAM_AE_FLICKERS,    /* the driver sets the exposure, to whole flickers of the lamps,
+                               and the sensor still sets the gain. Needs `mains` 50 or 60.
+                               For the case that the sensor's own exposure does not use the
+                               lengthened frame of `mains` (arducam_status_t says). In
+                               bright light the exposure goes below one flicker. The driver
+                               decides once for each arducam_capture(), from the sensor's
+                               gain and brightness registers, so it works for JPEG too */
+} arducam_ae_t;
+
+/* The largest picture `denoise` works on, in bytes: YUYV of 160 x 120. The
+ * driver holds one picture of that size in memory while it is on. */
+#define ARDUCAM_DENOISE_MAX_BYTES   38400u
 
 /*
  * Limits for the sensor's own control of exposure, gain and white
@@ -307,10 +333,39 @@ typedef struct {
                                without any colour; 1 to 4 leave them warmer, as phones show
                                the light of a room's lamps (4 is about what one phone made
                                of a white panel under LED lamps: R 201, G 191, B 179) */
+    uint8_t mains;          /* the frequency of the mains power, which the lamps flicker at
+                               twice: 50 or 60. The exposure is then to last whole
+                               flickers, so that the flicker leaves no moving bands. The
+                               driver tells the sensor how many of its lines one flicker
+                               lasts and how many flickers fit into a frame. Where the
+                               frame is a little short of a whole number (3.8 flickers of
+                               60 Hz lamps at 160 x 120 with slow 2), it makes the frame
+                               longer by up to an eighth, here by 18 lines to 4 flickers,
+                               which costs 5 % of the pictures a second. Where it is not
+                               (3.2 flickers of 50 Hz lamps at the same size, 15.2 of
+                               60 Hz at 640 x 480), the frame stays and the sensor is told
+                               to stop at 3 or 15; whether it does in a dim room is not
+                               known, and ARDUCAM_AE_FLICKERS is the way to be sure. 0: the
+                               frame keeps its length and the sensor finds out by itself
+                               whether 50 or 60 */
+    uint8_t ae;             /* arducam_ae_t */
+    uint8_t denoise;        /* 1: YUYV pictures up to ARDUCAM_DENOISE_MAX_BYTES have less
+                               noise, because each is mixed with the one before it as it
+                               is read (component tnr, which says what that does to things
+                               that move). Needs that many bytes of memory; without them,
+                               and for larger pictures and JPEG, nothing is filtered
+                               (arducam_status_t says). White balance still measures the
+                               bytes as the sensor sent them */
+    uint16_t line_hz;       /* the lines the sensor reads in a second at its undivided
+                               clock, for the pictures that are set up, as measured with
+                               arducam_measure_line_rate(): 14000 to 27000. 0: the driver's
+                               own figure, 21168 for pictures up to 800 wide (63 pictures
+                               a second of 336 lines, measured on one board to about 2 %)
+                               and 19656 above (an estimate). Only `mains` uses it */
 } arducam_tune_t;
 
 /* What the sensor does when arducam_set_tune() is never called. */
-#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO, 0 }
+#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO, 0, 0, ARDUCAM_AE_SENSOR, 0, 0 }
 
 /*
  * Set the limits. They take effect at once if the sensor is set up, and
@@ -357,13 +412,35 @@ typedef struct {
                                arrived at, 64 is 1.0; else 0 */
     uint8_t wb_state;       /* then: 0 searching, 1 balanced, 2 holding the gains because
                                too little white is in view */
+    uint8_t denoise;        /* 1: pictures are being filtered (`denoise`) */
+    uint8_t flickers;       /* with ARDUCAM_AE_FLICKERS: the whole flickers the exposure
+                               lasts, 0 below one; else 0 */
+    uint16_t frame_lines;   /* lines of one frame of the sensor, with those `mains` added */
+    uint16_t flicker_x16;   /* with `mains` 50 or 60: the sensor's lines in one flicker at
+                               the clock in use, times 16; else 0. An exposure of a whole
+                               number of flickers is a multiple of this / 16 */
+    uint16_t line_hz;       /* the line rate in use (see arducam_tune_t) */
 } arducam_status_t;
 
 /* Read them. A gain at gain_max means the scene is too dark for the
  * limits: raise `slow` or add light. In room light the exposure stood at
  * its longest, 335 lines for pictures up to 400 wide and 671 above.
- * False if the sensor did not answer. */
+ * With `mains` 50 or 60 the longest is frame_lines - 1; if the exposure
+ * stays below that in dim light, at a value that is no whole number of
+ * flickers, the sensor's own control does not use the longer frame: use
+ * ARDUCAM_AE_FLICKERS. False if the sensor did not answer. */
 bool arducam_get_status(arducam_t *cam, arducam_status_t *status);
+
+/*
+ * Measure how many lines the sensor reads in a second, for `line_hz` of
+ * arducam_tune_t: it counts the starts of pictures for `ms` milliseconds
+ * (1000 to 16000; longer is more exact) and multiplies by the lines of a
+ * frame. The result is for the undivided clock, whatever `slow` is, and
+ * for the pictures that are set up. The calling task is busy for that
+ * time and no picture can be taken. Returns -1 if no pictures are set
+ * up, the bus failed or the sensor sent too few pictures.
+ */
+int32_t arducam_measure_line_rate(arducam_t *cam, uint32_t ms);
 
 /*
  * Replace the picture by eight vertical colour bars made in the sensor,
@@ -389,11 +466,14 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes);
  * where the one before ended. A buffer that starts at an address
  * divisible by 4, with a length divisible by 4, is read without a copy.
  * False if the bus call failed. Reading more than the picture holds is
- * not an error and gives bytes without meaning.
+ * not an error and gives bytes without meaning. With `denoise` the bytes
+ * are the filtered ones, and the pictures must be read in the order in
+ * which they were taken.
  */
 bool arducam_fifo_read(arducam_t *cam, uint8_t *buf, size_t len);
 
-/* Start reading the picture in the FIFO from its first byte again. */
+/* Start reading the picture in the FIFO from its first byte again. With
+ * `denoise` the bytes that were read before come out as they did then. */
 bool arducam_fifo_rewind(arducam_t *cam);
 
 #ifdef __cplusplus
