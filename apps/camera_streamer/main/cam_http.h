@@ -18,7 +18,9 @@
  *   of pixels, top line first, width * height * 2 bytes a picture:
  *     /stream.yuv      one picture after another with nothing between
  *                      them. Play it with
- *                      ffplay -f rawvideo -pixel_format yuyv422 -video_size 160x120 URL
+ *                      ffplay -f rawvideo -pixel_format yuyv422 -video_size 160x120
+ *                             -vf setparams=range=full URL
+ *                      (the values use the full range, 0 to 255)
  *     /frame.yuv       one picture
  *
  * The same two handlers serve both; the format decides what they send.

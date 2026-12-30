@@ -238,7 +238,8 @@ int arducam_vsync_count(arducam_t *cam, uint32_t ms);
 /* ---- Pictures ---------------------------------------------------------- */
 
 typedef enum {
-    ARDUCAM_FORMAT_YUYV,    /* width * height * 2 bytes: Y0 U Y1 V for each pair of pixels */
+    ARDUCAM_FORMAT_YUYV,    /* width * height * 2 bytes: Y0 U Y1 V for each pair of pixels,
+                               each from 0 to 255 (the full range, as in JPEG) */
     ARDUCAM_FORMAT_JPEG,    /* a complete JPEG file; its length differs from picture to picture */
 } arducam_format_t;
 

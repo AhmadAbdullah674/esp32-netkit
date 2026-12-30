@@ -60,10 +60,10 @@ Players for the three streams:
 ```
 ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4
 ffplay http://192.168.x.x:8080/stream.mjpeg
-ffplay -fflags nobuffer -f rawvideo -pixel_format yuyv422 -video_size 160x120 -framerate 5 http://192.168.x.x:8080/stream.yuv
+ffplay -fflags nobuffer -f rawvideo -pixel_format yuyv422 -video_size 160x120 -framerate 5 -vf setparams=range=full http://192.168.x.x:8080/stream.yuv
 ```
 
-A raw stream says nothing about its size: `-video_size` must be the size the board runs at, or the picture is scrambled. To keep a clip, with the time it really took: `ffmpeg -f rawvideo -pixel_format yuyv422 -video_size 160x120 -use_wallclock_as_timestamps 1 -i http://192.168.x.x:8080/stream.yuv -t 20 -fps_mode vfr clip.mp4`.
+A raw stream says nothing about its size: `-video_size` must be the size the board runs at, or the picture is scrambled. It says nothing about its brightness range either. The camera uses the full range, 0 to 255 (Y from 1 to 255 was measured), and a player that is not told so takes it for the narrower range of television and shows the picture brighter and harsher: a wall of R 172, G 191, B 176 came out as 180, 202, 185. `-vf setparams=range=full` tells ffplay. The page at `/` converts with the full range. To keep a clip, with the time it really took: `ffmpeg -color_range pc -f rawvideo -pixel_format yuyv422 -video_size 160x120 -use_wallclock_as_timestamps 1 -i http://192.168.x.x:8080/stream.yuv -t 20 -fps_mode vfr clip.mp4`.
 
 Uncompressed pictures are limited to 640 x 480, and the sensor sends them more slowly the larger they are (63, 31 and 8 a second at 160 x 120, 320 x 240 and 640 x 480): the camera board stores wrong bytes when they come faster ([docs/video.md](../../docs/video.md#the-arducam-mini-2mp-plus)). JPEG has no such limit.
 
@@ -120,6 +120,30 @@ Options of the frame server can follow the seconds, for example `video-check 20 
 
 The tests that need no computer are in `app_tests` (`./run.sh app_tests test`, the ones named `video:`, `h264:`, `fmp4:`, `stream:`).
 
+## Tuning the picture while it runs
+
+With `camera-mjpeg` and `camera-raw` the sensor's limits can be read and changed over HTTP, without a restart:
+
+```
+curl 'http://192.168.x.x:8080/cam'                      # the limits, and the gain, exposure and brightness the sensor is at
+curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (wb as a number, 0 is automatic)
+curl 'http://192.168.x.x:8080/cam?reset=1'              # set the sensor up again
+curl 'http://192.168.x.x:8080/reg?b=1&r=13'             # one register of the sensor, in hex: bank 1 (0 is the DSP), register 0x13
+curl 'http://192.168.x.x:8080/reg?b=1&r=24&v=38'        # write it first; &n=16 reads 16 in a row
+```
+
+A change made this way is lost at the next restart; the settings `cam.slow`, `cam.ae`, `cam.gain` and `cam.wb` are what the board starts with. `/reg` answers only after `./run.sh camera_streamer set cam.lab 1`, because a wrong value can stop the sensor until the next reset (register 0x11 with 0x07 does). A single picture (`/frame.yuv`, `/snapshot.jpg`) carries the sensor's gain, exposure and brightness in the header `X-Cam`.
+
+[tools/cam_lab.py](../../tools/cam_lab.py) uses these to measure pictures from this computer: brightness and clipped pixels, the colour of the most common bright surface (a white wall should come out with equal R, G and B), noise from picture to picture, tinted rows, and the bands of a flickering lamp. It needs `camera-raw` and Python only.
+
+```
+python3 tools/cam_lab.py 192.168.x.x:8080 status
+python3 tools/cam_lab.py 192.168.x.x:8080 set slow=4
+python3 tools/cam_lab.py 192.168.x.x:8080 shot -n 8 -o out -t try1     # measure 8 pictures, write out/try1.png
+```
+
+One such try took 2.8 s for 8 pictures of 160 x 120, against several minutes for a change that needs a flash.
+
 ## Settings
 
 Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the board afterwards.
@@ -132,6 +156,7 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `cam.slow` | `2`; `1` for `camera-mjpeg` | `1`, `2` or `4`: the sensor's clock divided once more. Longer exposure and fewer tinted lines, and the sensor makes that many times fewer pictures (63, 31 or 16 a second at 160 x 120). No effect on uncompressed pictures wider than 320, and `4` counts as `2` for those wider than 160 |
 | `cam.ae` | `0` | `-2` to `2`: how bright the sensor makes the picture (mean brightness 85, 129 and 154 at -2, 0 and 2 in one room) |
 | `cam.gain` | `8` | the highest gain the sensor may use: `2`, `4`, `8`, `16`, `32`, `64` or `128`. Lower gives a darker picture when the light does not suffice |
+| `cam.lab` | `0` | `1` allows `/reg`, which reads and writes single registers of the sensor (see "Tuning the picture while it runs") |
 | `cam.wb` | `auto` | white balance: `auto`, or fixed for `sunny`, `cloudy`, `office` or `home` light |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
 | `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
