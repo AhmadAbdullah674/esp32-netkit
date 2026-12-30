@@ -2,7 +2,7 @@
 
 How `apps/camera_streamer/` makes a video stream on a chip without an encoder, and what is needed to connect a camera. To use the app, read [apps/camera_streamer/README.md](../apps/camera_streamer/README.md).
 
-**Status:** the pipeline runs on the board with frames from a test pattern or from a computer. The camera driver is not written; `frame_src_camera()` returns NULL. The sections on the camera below are a plan for a sensor on the parallel pins and have not been tried on hardware. Work has started with another camera, the Arducam Mini 2MP Plus, which stores each picture itself and is read over SPI: see [examples/14_camera_probe](../examples/14_camera_probe/README.md) for its wiring and the component `arducam`.
+**Status:** the pipeline runs on the board with frames from a test pattern, from a computer, and from a camera: an Arducam Mini 2MP Plus, which stores each picture itself and is read over SPI ([The Arducam](#the-arducam-mini-2mp-plus)). The sections "Connecting an OV2640" and "Capture" below are a plan for a second kind of camera, a sensor on the parallel pins, and have not been tried on hardware.
 
 ## Parts
 
@@ -58,6 +58,19 @@ Everything else streams through in strips of 16 lines. Check changes to these co
 `tools/frame_server.py` runs ffmpeg (test pictures, a video file, or the computer's camera) and serves raw YUYV frames on port 8090. The board asks for one frame at a time with `GET /frame?after=N`. The request waits for up to a second and always gives the newest frame, so a slow board gets fewer frames and never old ones.
 
 `./run.sh camera_streamer frame-server`, `set-source` and `video-check` use it.
+
+## The Arducam Mini 2MP Plus
+
+An OV2640 sensor, an ArduChip and 8 MB of picture memory on one board. The ArduChip takes each picture from the sensor and stores it; the ESP32 says "take one" and reads the bytes over SPI when it wants them. The sensor is set up over I2C. Wiring and a check of it: [examples/14_camera_probe](../examples/14_camera_probe/README.md).
+
+- `components/arducam` is the driver: `arducam_set_mode()` (size, YUYV or JPEG), `arducam_capture()`, `arducam_fifo_read()`. The sensor's register values are read from Espressif's `esp32-camera` in `third_party/`.
+- `frame_src_camera()` puts it behind `frame_src.h`: `begin` takes a picture, `read` fetches 16 lines from the camera's memory. A slow reader loses nothing, because the picture waits in the camera.
+- The sensor can also compress to JPEG. `camera_streamer` serves those pictures as they are (`video.src = camera-mjpeg`), which needs no pipeline and no memory for the picture, whatever its size.
+- SPI runs at 8 MHz, the ArduChip's limit: 1 MB a second. A 160 x 120 YUYV picture (38 KB) takes about 40 ms to read and a 320 x 240 one (154 KB) about 150 ms, both calculated, not measured.
+- Found on the board: the OV2640 sends nothing until it is set up; the ArduChip's timing register must be 0x00 with this set-up; the ArduChip reports 8 bytes more than a picture has.
+- Not done: exposure and white balance settings, sizes that are not 4:3, a look at the first line of a real picture (line 0 of the sensor's colour bars differed from the others in one bar).
+
+Measured rates are in [measurements.md](measurements.md#video).
 
 ## Connecting an OV2640
 

@@ -125,7 +125,7 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 | `11_protobuf` | 186 KB (no Wi-Fi) |
 | `12_cpp` | 919 KB |
 | `13_ws_h2` | 981 KB |
-| `camera_streamer` | 924 KB |
+| `camera_streamer` | 970 KB with the camera (29 December 2026); 924 KB before |
 | `app_tests` | 965 KB (84 tests) |
 | `app_tests/integration` | 1079 KB (72 tests); 1086 KB with the settings of `./run.sh integration stress` |
 | `app_tests/internet` | 914 KB |
@@ -221,3 +221,14 @@ One viewer on the same Wi-Fi, 20 s each, 18 December 2026. Everything in this se
 - The video task (6 KB stack, core 1) left 3.6 KB unused.
 - `video-check`: 94 of 94 pictures equal to the source at 160 x 120, and 38 of 39 at 320 x 240.
 - `video-check` with v6.0.3, 19 December 2026, `testsrc` at 160 x 120: 92 pictures in 20 s (4.6 a second), 307 kbit/s, 2 key pictures, and all 92 equal to the source.
+
+With the Arducam Mini 2MP Plus, v6.0.3, 29 December 2026: one viewer on the same Wi-Fi, 15 s each, SPI at 8 MHz, the camera pointed at a ceiling with a lamp.
+
+| Mode | Pictures a second | Stream out | Key pictures | Lowest free heap |
+|---|---|---|---|---|
+| `camera-mjpeg`, 640 x 480, at most 10 a second | 9.3 | 788 kbit/s, 10.5 KB a picture | (every JPEG is whole) | 178 KB |
+| `camera`, 160 x 120 at 5, through the pipeline | 4.4 | 1.07 Mbit/s | 66 of 67 | 150 KB |
+
+- One JPEG of 640 x 480 by `/snapshot.jpg`: 10.4 to 10.5 KB, 0.18 to 0.33 s from request to last byte.
+- The video task left 3.7 KB of its 6 KB stack unused with the camera.
+- Nearly every picture through the pipeline was a key picture, with `video.threshold` 3 and a scene that stood still. The cause has not been looked into.

@@ -8,7 +8,7 @@ frames  ->  4:2:0 macroblocks  ->  H.264 without compression  ->  fragmented MP4
 
 The ESP32 has no H.264 encoder and no room for one. H.264 also lets a picture be sent as plain samples ("I_PCM"), and every decoder must accept that, so the board writes a valid H.264 stream without compressing anything. Between full pictures it sends only the 16 x 16 pixel squares that changed, and marks the rest "skip".
 
-There is no camera yet. Frames come from the board's own test pattern, or from a computer that makes them with ffmpeg and hands them out over HTTP. The camera will be a third source behind the same interface; nothing else changes.
+Frames come from the board's own test pattern, from a computer that makes them with ffmpeg and hands them out over HTTP, or from a camera (an Arducam Mini 2MP Plus). The pipeline is the same for all three. The camera can also compress its pictures to JPEG itself; the board then serves them as an MJPEG stream, without the pipeline.
 
 ## Run it
 
@@ -31,6 +31,34 @@ ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4
 ```
 
 VLC works too (Open Network). `http://192.168.x.x:8080/` is a page with the video in it, and `/stats` shows counters and memory.
+
+## The camera
+
+An Arducam Mini 2MP Plus, wired as in [14_camera_probe](../../examples/14_camera_probe/README.md#wiring-devkit-v1). Run that example first: it checks the wiring. The pins are the `CAM_PIN_` lines at the top of `main/main.c`.
+
+```
+./run.sh camera_streamer set-source camera          # through the pipeline: /stream.mp4
+./run.sh camera_streamer set-source camera-mjpeg    # the camera's own JPEGs: /stream.mjpeg
+```
+
+Restart the board after either.
+
+| | `camera` | `camera-mjpeg` |
+|---|---|---|
+| The sensor sends | uncompressed pictures (YUYV) | JPEG pictures |
+| The board | turns them into H.264 without compression, as for the other sources | carries the bytes from the camera to the viewer |
+| Watch | `ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4` | `http://192.168.x.x:8080/` in a browser, or `ffplay http://192.168.x.x:8080/stream.mjpeg` |
+| One picture | | `http://192.168.x.x:8080/snapshot.jpg` |
+| Size without `video.size` | 160 x 120 | 640 x 480 |
+| Rate without `video.fps` | 5 a second | at most 10 a second |
+| Sizes | 4:3 with a width divisible by 16; only 160 x 120 was tried | 4:3 with a width divisible by 4, up to 1600 x 1200 |
+
+```
+STREAM READY http://192.168.x.x:8080/stream.mjpeg
+video: camera, JPEG, 640 x 480, at most 10 pictures a second
+```
+
+The camera takes one picture at a time, so two viewers of the MJPEG stream get half the rate each. Exposure and white balance are the sensor's own; there are no settings for them yet.
 
 ## Frames from the computer (standing in for the camera)
 
@@ -84,22 +112,24 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `video.src` | (not set) | `pattern`, `http://<computer>:8090`, or `camera` |
-| `video.size` | `160x120` | size of the board's test pattern |
-| `video.fps` | `5` | frames a second of the board's test pattern |
+| `video.src` | (not set) | `pattern`, `http://<computer>:8090`, `camera` or `camera-mjpeg` |
+| `video.size` | `160x120`; `640x480` for `camera-mjpeg` | size of the board's test pattern and of the camera's pictures |
+| `video.fps` | `5`; `10` for `camera-mjpeg` | frames a second of the board's test pattern and of the camera |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
-| `video.threshold` | `0` | how far a square's average may move before it counts as changed. A camera needs 2 or 3 because of its noise |
+| `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
 
 ## How it is put together
 
 | Part | Where | Knows about |
 |---|---|---|
-| Frame source | `components/frame_src` (`frame_src.h`) | where frames come from: test pattern, HTTP, camera (placeholder in `camera/`) |
+| Frame source | `components/frame_src` (`frame_src.h`) | where frames come from: test pattern, HTTP, camera |
 | H.264 writer | `components/h264_ipcm` | bits only; pure C |
 | MP4 writer | `components/fmp4` | boxes only; pure C |
 | Pipeline | `components/video` (`video_pipeline.h`) | source in, sink out; decides key picture or changes |
 | Sink | `components/video` (`video_sink.h`) | the interface for "where the stream goes" |
 | HTTP sink | `components/stream_http` | serves the stream to players |
+| Camera | `components/arducam` (`arducam.h`) | the Arducam's two buses, picture size and format, its picture memory |
+| MJPEG | `main/mjpeg.c` | the camera's JPEGs to viewers, without the pipeline |
 
 To send the stream somewhere else, write another sink (four functions) and give it to the pipeline. The sink is told the size of every picture before its first byte, so it can send a length first.
 
@@ -125,5 +155,14 @@ Measured on the board (DevKit V1, one viewer on the same Wi-Fi, 20 seconds each,
 | the computer, `testsrc` 320 x 240 at 3 | 1.8 | 34 of 35 | 113 KB | 1.6 Mbit/s | 138 KB |
 
 With frames from the computer the Wi-Fi carries them twice, in as raw frames and out as video, so those rates are lower than a camera on the board would reach. The 320 x 240 run shows that a picture larger than the free memory goes through in strips; it is mostly key pictures there because 30 squares are a tenth of that picture.
+
+With the camera (DevKit V1, one viewer on the same Wi-Fi, 15 seconds each, 29 December 2026, the camera pointed at a ceiling with a lamp):
+
+| Mode | Pictures a second | Average picture | Stream | Key pictures | Lowest free heap |
+|---|---|---|---|---|---|
+| `camera-mjpeg`, 640 x 480, at most 10 | 9.3 | 10.5 KB | 788 kbit/s | (every JPEG is whole) | 178 KB |
+| `camera`, 160 x 120 at 5 | 4.4 | 30.7 KB | 1.07 Mbit/s | 66 of 67 | 150 KB |
+
+Through the pipeline nearly every picture was a key picture: more than 30 of the 80 squares counted as changed in each one, although the scene stood still. The threshold of 3 is too low for this sensor, or the lamp's flicker changes the brightness from picture to picture; neither has been looked into. A higher `video.threshold` is the first thing to try.
 
 Free heap with the pipeline set up and nobody watching: 172 KB (175 KB with the board's own pattern). The video task had 3.6 KB of its 6 KB stack left at the lowest.

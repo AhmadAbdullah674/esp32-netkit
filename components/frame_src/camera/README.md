@@ -1,12 +1,12 @@
-# Camera driver (not written yet)
+# Cameras
 
-This folder is kept for the OV2640 driver. Until the driver is written, `frame_src_camera()` returns NULL and the video pipeline is fed by `frame_src_http()` (frames from a computer) or `frame_src_synth()` (a test pattern).
+`frame_src_camera.c` is the frame source for the Arducam Mini 2MP Plus. It is a thin layer on `components/arducam`: `begin` takes a picture into the camera's own memory, `read` fetches lines from there. See [docs/video.md](../../../docs/video.md#the-arducam-mini-2mp-plus).
 
-## What the driver has to provide
+## A sensor on the parallel pins (not written)
 
-One `frame_src_t` (see `../include/frame_src.h`), exactly as the other two sources do:
+A second kind of camera, such as an OV7670 or a bare OV2640, has no memory of its own: the ESP32 must take every pixel as the sensor sends it. A driver for one has to provide a `frame_src_t` (see `../include/frame_src.h`) as the other sources do:
 
-| Call | What the camera driver does |
+| Call | What the driver does |
 |---|---|
 | `open` | Start the sensor (SCCB on GPIO 21/22), set size and YUV 4:2:2 output, report width, height and frame rate. |
 | `begin` | Wait for the start of the next frame (VSYNC) and give its time. |
@@ -14,12 +14,9 @@ One `frame_src_t` (see `../include/frame_src.h`), exactly as the other two sourc
 | `end` | Drop what is left of the frame. |
 | `close` | Stop the sensor and free everything. |
 
-Nothing else in the pipeline changes: `camera_streamer` picks the source in one place.
+Notes for whoever writes it:
 
-## Notes for whoever writes it
-
-- A whole 320 x 240 frame in YUYV is 154 KB and does not fit in memory (largest free block about 110 KB). The driver must hand the frame over in strips of 16 lines as they arrive from the I2S DMA buffers; that is why `read` exists instead of "give me the frame". At 160 x 120 (38 KB) the stock `esp32-camera` driver with one frame buffer would do for a first step.
+- A whole 320 x 240 frame in YUYV is 154 KB and does not fit in memory (largest free block about 110 KB). The driver must hand the frame over in strips of 16 lines as they arrive from the I2S DMA buffers.
 - Slow the sensor's clock so that lines arrive no faster than the pipeline sends them. If a strip is not taken in time, return false from `read`: the pipeline finishes the picture in grey and sends a full picture next.
-- The byte order must be Y0 U Y1 V. The OV2640 can deliver other orders (UYVY); set the register for YUYV or swap in the driver.
-- Pins, power and pull-ups: see the pin map in `docs/video.md`. The camera uses GPIO 13 and 14, so there is no JTAG while it is attached.
-- Third-party code (`espressif/esp32-camera` for the sensor setup) is fetched by `setup.sh` into `third_party/` like the other libraries, not by the component manager.
+- The byte order must be Y0 U Y1 V. Set the sensor's register for it or swap in the driver.
+- Pins, power and pull-ups: see the pin map in `docs/video.md`. That wiring uses GPIO 13 and 14, so there is no JTAG while it is attached.
