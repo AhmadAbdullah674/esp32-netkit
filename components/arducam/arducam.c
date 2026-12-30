@@ -78,8 +78,16 @@
  * as the sensor sends them, so the picture rate is the highest there is. */
 #define SENSOR_CLKRC        0x00
 
-/* The ArduChip's timing register: the level of VSYNC that this sensor uses. */
-#define TIMING_VSYNC        0x02
+/* The ArduChip's timing register. Bit 1 is the level of VSYNC and bit 3
+ * the edge of the pixel clock. Found on the board (ArduChip revision
+ * 0x73): with bit 1 set, the chip stores the gap between two pictures
+ * instead of the picture; with bit 3 set, YUYV arrives one byte late. */
+#define TIMING_VSYNC        0x00
+
+/* The ArduChip counts this many bytes more than the picture has, and
+ * hands them out after it. Found on the board: a 160 x 120 YUYV picture
+ * is reported as 38408 bytes. */
+#define FIFO_EXTRA          8
 #define OV_MIDH             0x1C
 #define OV_MIDL             0x1D
 #define OV_PIDH             0x0A
@@ -704,12 +712,15 @@ bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
         }
     }
     uint32_t len = ((uint32_t)(size[2] & 0x7F) << 16) | ((uint32_t)size[1] << 8) | size[0];
-    if (bytes != NULL) {
-        *bytes = len;
-    }
-    if (len == 0 || len >= FIFO_BYTES) {
-        set_error("the picture in the FIFO has a length of %u bytes, which cannot be right", (unsigned)len);
+    if (len <= FIFO_EXTRA || len >= FIFO_BYTES) {
+        if (bytes != NULL) {
+            *bytes = 0;
+        }
+        set_error("the FIFO reports %u bytes, which is no picture", (unsigned)len);
         return false;
+    }
+    if (bytes != NULL) {
+        *bytes = len - FIFO_EXTRA;
     }
     return true;
 }

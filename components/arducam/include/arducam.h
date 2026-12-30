@@ -205,8 +205,10 @@ bool arducam_test_pattern(arducam_t *cam, bool on);
 
 /*
  * Take one picture into the FIFO and wait until it is complete. *bytes
- * (NULL is allowed) gets its length. False if the ArduChip did not report
- * a complete picture within timeout_ms, or if the picture is empty.
+ * (NULL is allowed) gets its length: width * height * 2 for YUYV. A JPEG
+ * can have a few filling bytes after its end mark (FF D9), which are
+ * part of the length. False if the ArduChip did not report a complete
+ * picture within timeout_ms, or if the picture is empty.
  */
 bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes);
 
