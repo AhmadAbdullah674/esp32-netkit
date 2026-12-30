@@ -250,3 +250,17 @@ Wrong bytes in uncompressed pictures, by the sensor's clocks. Counted on six pic
 | 800 x 600 | every other value tried | no picture | |
 
 The driver's own set-up, checked the same way afterwards: 0 wrong top bits at 160 x 120, 240 x 180, 320 x 240, 480 x 360 and 640 x 480. One stored 160 x 120 picture read at 8, 8, 4 and 1 MHz: 0 of 38400 bytes differed.
+
+Tinted rows by the sensor's limits (`arducam_set_tune()`). 160 x 120 YUYV of a still scene in room light, Wi-Fi off, 12 pictures for each row of the table, one run. A row counts as tinted when its mean U is 3 or more away from the median of the same row over the 12 pictures, after the picture's own median shift is taken off. The exposure was 335 lines, the longest, in every row.
+
+| `slow` | `gain_max` | Gain the sensor used | Mean Y | Tinted rows a picture | Sensor's pictures a second | Capture, median |
+|---|---|---|---|---|---|---|
+| 1 | 8 | 5.8 | 130 | 12.8 | 62 | 30 ms |
+| 1 | 4 | 3.9 | 105 | 10.6 | 63 | 29 ms |
+| 1 | 2 | 1.9 | 67 | 8.8 | 62 | 30 ms |
+| 2 | 8 | 2.8 | 130 | 0.8 | 31 | 40 ms |
+| 2 | 4 | 2.6 to 2.9 | 129 | 1.2 | 32 | 40 ms |
+| 4 | 8 | 1.3 | 128 | 0.1 | 16 | 105 ms |
+| 4 | 2 | 1.3 | 128 | 0.2 | 16 | 105 ms |
+
+At 320 x 240 (6 pictures each): 3.8 tinted rows a picture at `slow` 1 (31 a second, gain 2.8), 0.0 at `slow` 2 (15 a second, gain 1.3). Colour bars at 160 x 120 with `slow` 2 and 4 and at 320 x 240 with `slow` 2: no wrong top bit in 6 pictures each. Brightness: mean Y 85, 129 and 154 at `ae_level` -2, 0 and 2 (2 pictures each). White balance at `slow` 2, mean U and V: automatic 125 and 125; sunny 114 and 163; office 135 and 152; home 151 and 137 (2 pictures each, one lamp). JPEG 640 x 480: 31, 15 and 8 pictures a second at `slow` 1, 2 and 4, of 16.5 to 19 KB; at 8 a second the sensor's brightness reading was 29, against about 60 in the other runs, 3 s after the set-up, so the exposure had probably not settled; how long it needs was not measured. `camera_streamer` grew by 1280 bytes with these calls and its settings.

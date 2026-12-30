@@ -58,7 +58,7 @@
  *
  *   to do this                    use            a picture   the sensor sends
  *   ----------------------------  -------------  ----------  ----------------
- *   look at pictures, send them   JPEG 640x480   about 10 KB not measured
+ *   look at pictures, send them   JPEG 640x480   10 to 19 KB 31 a second
  *   over Wi-Fi, store them        JPEG 800x600   about 24 KB 32 a second
  *   work on the pixels, small     YUYV 160x120   38400 B     63 a second
  *   work on the pixels, medium    YUYV 320x240   153600 B    31 a second
@@ -86,8 +86,13 @@
  *     divisible by 4, for example a uint32_t array of 2048 bytes. Any
  *     size up to the picture's works; no picture has to fit in memory.
  *
- *   Scene: give it light. In dim light the sensor raises its gain, and
- *   pictures show thin tinted horizontal lines (its noise).
+ *   Exposure, gain and white balance are the sensor's own. In room
+ *   light YUYV pictures show thin tinted horizontal lines (the sensor's
+ *   noise) unless its clock is slowed: call arducam_set_tune() with
+ *   slow 2 (1 tinted row a picture in place of 13 at 160 x 120, and
+ *   31 pictures a second in place of 63) or slow 4 (0.1, 16 a second).
+ *   Leave gain_max at 8, ae_level at 0 and awb on ARDUCAM_AWB_AUTO
+ *   unless the pictures give a reason. More light helps as well.
  *
  *   Do not write the sensor's clock register (0x11) yourself. Faster
  *   than this driver sets it, YUYV pictures arrive with wrong bytes;
@@ -245,7 +250,8 @@ typedef enum {
  * 0.3 s. The first pictures afterwards are too dark or too bright, until
  * the sensor has found the exposure.
  *
- * The sensor sends JPEG pictures at up to about 60 a second. For YUYV it
+ * The sensor sends JPEG pictures of 640 x 480 and 800 x 600 at 31 or 32 a
+ * second, as measured; smaller ones were not measured. For YUYV it
  * is slowed down, more for larger pictures, because the camera board
  * stores wrong bytes when they come too fast: 63 pictures a second at
  * 160 x 120, 31 at 320 x 240 and 8 at 640 x 480, as measured; other
@@ -274,13 +280,17 @@ typedef enum {
  */
 typedef struct {
     int8_t ae_level;        /* brightness the exposure aims for: -2 (dark) to 2 (bright) */
-    uint8_t gain_max;       /* highest gain: 2, 4, 8, 16, 32, 64 or 128. Lower: less noise,
-                               and a darker picture when the light does not suffice */
+    uint8_t gain_max;       /* highest gain: 2, 4, 8, 16, 32, 64 or 128. Lower: a darker
+                               picture when the light does not suffice, and a little less
+                               noise */
     uint8_t slow;           /* 1, 2 or 4: the sensor's clock divided by this once more. The
-                               longest exposure gets that many times longer, so less gain is
-                               needed, and the sensor sends that many times fewer pictures.
-                               The clock is never divided by more than 4 in all, so this
-                               has less or no effect on pictures wider than 160 */
+                               longest exposure gets that many times longer, and the sensor
+                               sends that many times fewer pictures. This is what removes
+                               the tinted rows of dim light: 13 rows a picture at 1, 1 at 2
+                               and 0.1 at 4, measured at 160 x 120 in room light. The
+                               clock is never divided by more than 4 in all, so pictures
+                               wider than 160 gain less: YUYV up to 320 wide takes 2 at
+                               most, wider YUYV nothing */
     uint8_t awb;            /* arducam_awb_t */
 } arducam_tune_t;
 
@@ -303,7 +313,9 @@ typedef struct {
 } arducam_status_t;
 
 /* Read them. A gain at gain_max means the scene is too dark for the
- * limits: raise `slow` or add light. False if the sensor did not answer. */
+ * limits: raise `slow` or add light. In room light the exposure stood at
+ * its longest, 335 lines for pictures up to 400 wide and 671 above.
+ * False if the sensor did not answer. */
 bool arducam_get_status(arducam_t *cam, arducam_status_t *status);
 
 /*

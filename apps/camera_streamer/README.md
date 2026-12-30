@@ -72,7 +72,7 @@ STREAM READY http://192.168.x.x:8080/stream.mjpeg
 video: camera, JPEG, 640 x 480, at most 10 pictures a second
 ```
 
-The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure and white balance are the sensor's own; there are no settings for them yet. In dim light the pictures show thin horizontal lines with a blue or yellow tint, which is the sensor's noise at high gain.
+The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure, gain and white balance are the sensor's own; the `cam.` settings below set their limits. In room light uncompressed pictures show thin horizontal lines with a blue or yellow tint, the sensor's noise, unless its clock is slowed: at 160 x 120 with Wi-Fi off, 12.8 rows a picture had the tint at `cam.slow` 1, 0.8 at 2 (the default for uncompressed pictures) and 0.1 at 4. A lower `cam.gain` alone left 9 to 11 and made the picture darker. The live streams were not measured with these settings yet.
 
 ## Frames from the computer (standing in for the camera)
 
@@ -129,6 +129,10 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `video.src` | (not set) | `pattern`, `http://<computer>:8090`, `camera`, `camera-mjpeg` or `camera-raw` |
 | `video.size` | `160x120`; `640x480` for `camera-mjpeg` | size of the board's test pattern and of the camera's pictures |
 | `video.fps` | `5`; `10` for `camera-mjpeg` | frames a second of the board's test pattern and of the camera |
+| `cam.slow` | `2`; `1` for `camera-mjpeg` | `1`, `2` or `4`: the sensor's clock divided once more. Longer exposure and fewer tinted lines, and the sensor makes that many times fewer pictures (63, 31 or 16 a second at 160 x 120). No effect on uncompressed pictures wider than 320, and `4` counts as `2` for those wider than 160 |
+| `cam.ae` | `0` | `-2` to `2`: how bright the sensor makes the picture (mean brightness 85, 129 and 154 at -2, 0 and 2 in one room) |
+| `cam.gain` | `8` | the highest gain the sensor may use: `2`, `4`, `8`, `16`, `32`, `64` or `128`. Lower gives a darker picture when the light does not suffice |
+| `cam.wb` | `auto` | white balance: `auto`, or fixed for `sunny`, `cloudy`, `office` or `home` light |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
 | `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
 

@@ -34,7 +34,7 @@
  *   shifted by a few counts: the sensor's row noise, which its gain
  *   amplifies. In a clip of 118 pictures there were 13 such rows a
  *   picture at a mean brightness of 122 and 42 at 92. Not a fault of the
- *   buses. arducam_set_tune() is the cure: see apply_tune().
+ *   buses. A slower sensor clock removes most of them: see apply_tune().
  */
 #include "arducam.h"
 
@@ -705,11 +705,38 @@ static void tune_clock(arducam_t *cam, uint8_t *clkrc, uint8_t *pclk)
 
 /*
  * The sensor finds exposure, gain and white balance by itself; this only
- * sets its limits. The cure for the tinted rows of dim light is less gain:
- * a lower limit for it (the picture then gets darker instead of striped),
- * and a slower sensor clock, which makes each line and so the longest
- * exposure longer. The values for brightness and white balance are those
+ * sets its limits. The values for brightness and white balance are those
  * of esp32-camera.
+ *
+ * Found on the board, 160 x 120 in room light with Wi-Fi off, 12 pictures
+ * of a still scene for each line. A row counts as tinted when its mean U
+ * is 3 or more away from the same row's median over the pictures. The
+ * exposure was at its longest (335 lines) every time, so the scene was
+ * dim for this sensor.
+ *
+ *   slow  gain_max  gain used  mean Y  tinted rows a picture  sensor rate
+ *    1       8        5.8       130         12.8                 63
+ *    1       4        3.9       105         10.6                 63
+ *    1       2        1.9        67          8.8                 63
+ *    2       8        2.8       130          0.8                 31
+ *    4       8        1.3       128          0.1                 16
+ *
+ * So the sensor's clock decides, far more than the gain: at half the clock
+ * a line and with it the exposure last twice as long, and the rows are
+ * gone at a gain that still showed 9 of them at the full clock. A lower
+ * gain limit alone mostly makes the picture darker. Why the clock matters
+ * that much is not known. At 320 x 240, whose clock is halved already,
+ * 3.8 rows became 0.0 with slow 2 (6 pictures each).
+ *
+ * Colour bars at the new pairs of size and clock (160 x 120 at a half and
+ * a quarter, 320 x 240 at a quarter) had no wrong top bit in 6 pictures
+ * each. The exposure probably needs longer to settle at a slow clock:
+ * JPEG of 640 x 480 at 8 pictures a second showed a brightness reading
+ * of 29, against about 60 in the other runs, 3 s after
+ * arducam_set_mode(). How long it needs was not measured.
+ *
+ * Not done: the sensor's flicker values (BD50, BD60) are not changed with
+ * the clock, so lamps that flicker can leave broad dark bands.
  */
 static bool apply_tune(arducam_t *cam)
 {
