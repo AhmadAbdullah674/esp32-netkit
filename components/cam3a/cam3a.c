@@ -11,9 +11,17 @@
  *
  * Searching: the limit is wide, so that white surfaces count although the
  * gains are still far off, and each gain moves in proportion to its
- * error, by an eighth at most. Tracking: the limit is narrow, so that
- * pale colours no longer count, the error is smoothed over pictures, and
- * a gain moves by one unit (1.6 %) only when the smoothed error is clear.
+ * error, by an eighth at most. Tracking: the limit is narrow, the error
+ * is smoothed over pictures, and a gain moves by one unit (1.6 %) only
+ * when the smoothed error is clear.
+ *
+ * While tracking, the error is not the mean of all neutral pixels but of
+ * those within CORE of the most common pale colour, which is followed
+ * from picture to picture (each picture's mean of them is the next
+ * picture's centre). Found on the board: a pale warm surface (plywood)
+ * beside a white wall pulled the mean of all neutral pixels to U -0.7,
+ * V -1.1 while the wall itself was still green at U 0.1, V -3.4, and the
+ * gains stopped there. The most common pale colour is the wall.
  * Holding: with too few neutral pixels in view the gains stay as they are;
  * a scene without white must not be turned grey. Only after HOLD_MAX such
  * pictures in a row does the search start again, because then the light
@@ -53,8 +61,13 @@
 #define SEARCH_MAX          8
 #define SEARCH_CALM         2       /* pictures without a step before tracking begins */
 
-/* Tracking: smoothed error (times 16) above which a gain moves by one. */
-#define TRACK_ERR_X16       24
+/* Tracking: how far from the most common pale colour a pixel may be, as
+ * |dU| + |dV|, to count for the error. */
+#define CORE                6
+
+/* Tracking: smoothed error (times 16) above which a gain moves by one.
+ * One unit of gain moves the error by about 16, so this cannot hunt. */
+#define TRACK_ERR_X16       16
 #define TRACK_SMOOTH        4       /* new = old + (now - old) / TRACK_SMOOTH */
 
 /* An error this large while tracking means the light changed: search. */
@@ -86,6 +99,12 @@ void cam3a_init(cam3a_t *wb, const cam3a_gains_t *start)
     wb->limit = LIMIT_SEARCH;
 }
 
+void cam3a_set_target(cam3a_t *wb, int du, int dv)
+{
+    wb->target_u = (int8_t)(du < -10 ? -10 : du > 10 ? 10 : du);
+    wb->target_v = (int8_t)(dv < -10 ? -10 : dv > 10 ? 10 : dv);
+}
+
 void cam3a_begin(cam3a_t *wb, int width, int height)
 {
     int pairs = width / 2;
@@ -96,8 +115,8 @@ void cam3a_begin(cam3a_t *wb, int width, int height)
     wb->size = (uint32_t)width * (uint32_t)height * 2u;
     wb->pos = 0;
     wb->next = 0;
-    wb->seen = wb->neutral = wb->clipped = 0;
-    wb->sum_u = wb->sum_v = 0;
+    wb->seen = wb->neutral = wb->clipped = wb->core = 0;
+    wb->sum_u = wb->sum_v = wb->core_u = wb->core_v = 0;
     wb->sum_y = 0;
 }
 
@@ -121,9 +140,15 @@ void cam3a_feed(cam3a_t *wb, const uint8_t *yuyv, size_t len)
                 wb->clipped++;
             }
             if (y >= Y_MIN && y < Y_MAX && colour <= wb->limit) {
+                int cu = u * 16 - wb->centre_u, cv = v * 16 - wb->centre_v;
                 wb->neutral++;
                 wb->sum_u += u;
                 wb->sum_v += v;
+                if ((cu < 0 ? -cu : cu) + (cv < 0 ? -cv : cv) <= CORE * 16) {
+                    wb->core++;
+                    wb->core_u += u;
+                    wb->core_v += v;
+                }
             }
         }
         /* The next pixel of the grid: along the row, then down. */
@@ -180,6 +205,19 @@ bool cam3a_end(cam3a_t *wb, cam3a_gains_t *gains)
     int r = wb->gains.r, b = wb->gains.b;
     bool few = (uint32_t)wb->neutral * MIN_SHARE < wb->seen;
 
+    /* The error to steer by, and the centre for the next picture. */
+    int du = st->du_x16, dv = st->dv_x16;
+    if (wb->state == CAM3A_TRACK && (uint32_t)wb->core * MIN_SHARE >= wb->seen) {
+        du = wb->core_u * 16 / (int32_t)wb->core;
+        dv = wb->core_v * 16 / (int32_t)wb->core;
+    }
+    if (!few) {
+        wb->centre_u = (int16_t)du;
+        wb->centre_v = (int16_t)dv;
+    }
+    du -= wb->target_u * 16;
+    dv -= wb->target_v * 16;
+
     if (wb->state == CAM3A_HOLD) {
         if (!few) {
             wb->state = CAM3A_TRACK;
@@ -195,8 +233,8 @@ bool cam3a_end(cam3a_t *wb, cam3a_gains_t *gains)
             wb->hold = 0;
             return false;
         }
-        wb->err_u = (int16_t)(wb->err_u + (st->du_x16 - wb->err_u) / TRACK_SMOOTH);
-        wb->err_v = (int16_t)(wb->err_v + (st->dv_x16 - wb->err_v) / TRACK_SMOOTH);
+        wb->err_u = (int16_t)(wb->err_u + (du - wb->err_u) / TRACK_SMOOTH);
+        wb->err_v = (int16_t)(wb->err_v + (dv - wb->err_v) / TRACK_SMOOTH);
         if (wb->err_u > TRACK_LOST_X16 || wb->err_u < -TRACK_LOST_X16 ||
             wb->err_v > TRACK_LOST_X16 || wb->err_v < -TRACK_LOST_X16) {
             search_again(wb);
@@ -224,8 +262,8 @@ bool cam3a_end(cam3a_t *wb, cam3a_gains_t *gains)
             wb->calm = 0;
             return false;
         }
-        r -= clamp(div_round(st->dv_x16 * r, SEARCH_DIV * 16), -(r / SEARCH_MAX), r / SEARCH_MAX);
-        b -= clamp(div_round(st->du_x16 * b, SEARCH_DIV * 16), -(b / SEARCH_MAX), b / SEARCH_MAX);
+        r -= clamp(div_round(dv * r, SEARCH_DIV * 16), -(r / SEARCH_MAX), r / SEARCH_MAX);
+        b -= clamp(div_round(du * b, SEARCH_DIV * 16), -(b / SEARCH_MAX), b / SEARCH_MAX);
     }
     r = clamp(r, GAIN_R_MIN, GAIN_R_MAX);
     b = clamp(b, GAIN_B_MIN, GAIN_B_MAX);

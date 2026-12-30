@@ -15,7 +15,7 @@
  *
  * It never needs a whole picture. The bytes of a YUYV picture are fed in
  * pieces as they pass by, and only 600 pixels of each picture are looked
- * at, whatever its size. All state is in cam3a_t (64 bytes); nothing is
+ * at, whatever its size. All state is in cam3a_t (80 bytes); nothing is
  * allocated and no operating system call is made. The caller writes the
  * gains to the sensor.
  *
@@ -72,7 +72,9 @@ typedef struct {
     uint8_t calm;           /* pictures in a row without a step, while searching */
     uint8_t locked;         /* tracking was reached at least once */
     uint8_t skip;           /* pictures still to ignore after a change of the gains */
-    int16_t err_u, err_v;   /* smoothed du_x16 and dv_x16, while tracking */
+    int16_t err_u, err_v;   /* smoothed error of U and V, times 16, while tracking */
+    int16_t centre_u, centre_v; /* the most common pale colour, as U - 128 and V - 128 times 16 */
+    int8_t target_u, target_v;  /* where white is to end up: see cam3a_set_target() */
     /* the picture being fed */
     uint32_t size;          /* its bytes; 0: none */
     uint32_t pos;           /* bytes fed so far */
@@ -80,8 +82,8 @@ typedef struct {
     uint16_t line;          /* bytes in a row */
     uint16_t step_x;        /* bytes from one pixel looked at to the next */
     uint16_t step_y;        /* rows from one row looked at to the next */
-    uint16_t seen, neutral, clipped;
-    int32_t sum_u, sum_v;
+    uint16_t seen, neutral, clipped, core;
+    int32_t sum_u, sum_v, core_u, core_v;
     uint32_t sum_y;
     cam3a_stats_t stats;
 } cam3a_t;
@@ -92,6 +94,13 @@ typedef struct {
  * LED lamp.
  */
 void cam3a_init(cam3a_t *wb, const cam3a_gains_t *start);
+
+/*
+ * Where white surfaces are to end up, as U - 128 and V - 128. 0 and 0 is
+ * white without any colour. A phone showed the white of a room's LED lamp
+ * warmer, at about -8 and 6. Values beyond 10 are cut off.
+ */
+void cam3a_set_target(cam3a_t *wb, int du, int dv);
 
 /* A new picture of width x height pixels in YUYV begins. */
 void cam3a_begin(cam3a_t *wb, int width, int height);

@@ -303,10 +303,14 @@ typedef struct {
                                wider than 160 gain less: YUYV up to 320 wide takes 2 at
                                most, wider YUYV nothing */
     uint8_t awb;            /* arducam_awb_t */
+    uint8_t warm;           /* with ARDUCAM_AWB_AUTO and YUYV: 0 makes white surfaces white
+                               without any colour; 1 to 4 leave them warmer, as phones show
+                               the light of a room's lamps (4 is about what one phone made
+                               of a white panel under LED lamps: R 201, G 191, B 179) */
 } arducam_tune_t;
 
 /* What the sensor does when arducam_set_tune() is never called. */
-#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO }
+#define ARDUCAM_TUNE_DEFAULT    { 0, 8, 1, ARDUCAM_AWB_AUTO, 0 }
 
 /*
  * Set the limits. They take effect at once if the sensor is set up, and

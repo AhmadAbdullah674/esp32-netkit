@@ -33,6 +33,10 @@ static uint8_t clip(int v)
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
+/* Per cent of each row that is pale and warm, like plywood, taken from
+ * the red box's share. */
+static int s_plywood;
+
 /* One picture as the sensor would deliver it with the gains g, fed in
  * pieces of `piece` bytes. white: per cent of each row that is a white
  * wall; the rest is a red box, and the lowest fifth of the picture dark. */
@@ -52,6 +56,10 @@ static void feed_picture(cam3a_t *wb, const cam3a_gains_t *g, int true_r, int tr
                 p[0] = p[2] = clip(170 + noise());
                 p[1] = clip(128 + du + noise());
                 p[3] = clip(128 + dv + noise());
+            } else if (x * 100 < W * (white + s_plywood)) {    /* pale and warm */
+                p[0] = p[2] = clip(150 + noise());
+                p[1] = clip(128 - 8 + du + noise());
+                p[3] = clip(128 + 6 + dv + noise());
             } else {                                /* red box */
                 p[0] = p[2] = 90;
                 p[1] = clip(128 - 20 + du / 2 + noise());
@@ -178,8 +186,37 @@ TEST_CASE("cam3a: the same pixels are looked at whatever the size of the pieces"
     }
 }
 
+TEST_CASE("cam3a: a pale warm surface beside the wall does not tint the wall", "[cam3a]")
+{
+    cam3a_t wb;
+    cam3a_gains_t g;
+    s_seed = 17;
+    s_plywood = 25;                 /* the wall has 40 % of each row, plywood 25 % */
+    cam3a_init(&wb, NULL);
+    run(&wb, TRUE_R, TRUE_B, 40, 80);
+    s_plywood = 0;
+    cam3a_get_gains(&wb, &g);
+    /* The mean of both would end 2 units of red below and 3 of blue above. */
+    TEST_ASSERT_INT_WITHIN(1, TRUE_R, g.r);
+    TEST_ASSERT_INT_WITHIN(1, TRUE_B, g.b);
+}
+
+TEST_CASE("cam3a: white can be asked to end up warm", "[cam3a]")
+{
+    cam3a_t wb;
+    cam3a_gains_t g;
+    s_seed = 19;
+    cam3a_init(&wb, NULL);
+    cam3a_set_target(&wb, -8, 6);
+    run(&wb, TRUE_R, TRUE_B, 60, 80);
+    cam3a_get_gains(&wb, &g);
+    /* V 6 above needs red 6 / 58 higher, U 8 below needs blue 8 / 95 lower. */
+    TEST_ASSERT_INT_WITHIN(2, TRUE_R + TRUE_R * 6 / 58, g.r);
+    TEST_ASSERT_INT_WITHIN(2, TRUE_B - TRUE_B * 8 / 95, g.b);
+}
+
 TEST_CASE("cam3a: its state stays small", "[cam3a]")
 {
-    /* The header promises 64 bytes. */
-    TEST_ASSERT_TRUE(sizeof(cam3a_t) <= 64);
+    /* The header promises 80 bytes. */
+    TEST_ASSERT_TRUE(sizeof(cam3a_t) <= 80);
 }

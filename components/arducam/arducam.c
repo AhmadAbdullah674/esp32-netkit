@@ -957,12 +957,15 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
 bool arducam_set_tune(arducam_t *cam, const arducam_tune_t *tune)
 {
     if (tune->ae_level < -2 || tune->ae_level > 2 || gain_code(tune->gain_max) < 0 ||
-        (tune->slow != 1 && tune->slow != 2 && tune->slow != 4) || tune->awb > ARDUCAM_AWB_SENSOR) {
+        (tune->slow != 1 && tune->slow != 2 && tune->slow != 4) || tune->awb > ARDUCAM_AWB_SENSOR ||
+        tune->warm > 4) {
         set_error("tune: the brightness must be -2 to 2, the highest gain 2, 4, 8, 16, 32, 64 or 128, "
-                  "slow 1, 2 or 4, and the white balance one of ARDUCAM_AWB_...");
+                  "slow 1, 2 or 4, the white balance one of ARDUCAM_AWB_... and warm 0 to 4");
         return false;
     }
     cam->tune = *tune;
+    /* A phone's white under LED lamps was at U - 128 = -8, V - 128 = 6. */
+    cam3a_set_target(&cam->wb, -2 * tune->warm, 3 * tune->warm / 2);
     if (!cam->mode_set) {
         return true;            /* arducam_set_mode() writes it */
     }

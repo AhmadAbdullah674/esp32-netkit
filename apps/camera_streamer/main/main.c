@@ -123,6 +123,7 @@ static arducam_t *open_camera(int slow)
         .gain_max = (uint8_t)storage_kv_get_int("cam.gain", 8),
         .slow = (uint8_t)storage_kv_get_int("cam.slow", slow),
         .awb = ARDUCAM_AWB_AUTO,
+        .warm = (uint8_t)storage_kv_get_int("cam.warm", 0),
     };
     storage_kv_get("cam.wb", wb, sizeof(wb));
     for (int i = 0; i < (int)(sizeof(WB) / sizeof(WB[0])); i++) {
@@ -131,11 +132,11 @@ static arducam_t *open_camera(int slow)
         }
     }
     if (!arducam_set_tune(cam, &tune)) {
-        printf("camera: cam.ae, cam.gain, cam.slow or cam.wb is not usable, the sensor's defaults stay: %s\n",
+        printf("camera: cam.ae, cam.gain, cam.slow, cam.wb or cam.warm is not usable, the sensor's defaults stay: %s\n",
                arducam_last_error());
     } else {
-        printf("camera: brightness %d, gain up to %d, clock slowed %d times, white balance %s\n",
-               tune.ae_level, tune.gain_max, tune.slow, WB[tune.awb]);
+        printf("camera: brightness %d, gain up to %d, clock slowed %d times, white balance %s, warm %d\n",
+               tune.ae_level, tune.gain_max, tune.slow, WB[tune.awb], tune.warm);
     }
     return cam;
 }

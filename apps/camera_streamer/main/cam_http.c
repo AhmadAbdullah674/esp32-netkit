@@ -190,7 +190,7 @@ void cam_http_lab(bool on)
 
 void cam_http_tune_handler(http_req_t *req, void *arg)
 {
-    static const char *const NAME[] = { "slow", "ae", "gain", "wb" };
+    static const char *const NAME[] = { "slow", "ae", "gain", "wb", "warm" };
     char value[12], text[224];
     arducam_tune_t tune;
     arducam_status_t st = { 0 };
@@ -209,9 +209,9 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         return;
     }
     arducam_get_tune(s_cam, &tune);
-    int now[4] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb };
+    int now[5] = { tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm };
     bool change = false, ok = true;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         if (http_req_param(req, NAME[i], value, sizeof(value))) {
             char *end;
             long n = strtol(value, &end, 10);
@@ -221,11 +221,11 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         }
     }
     if (ok && change) {
-        tune = (arducam_tune_t){ (int8_t)now[1], (uint8_t)now[2], (uint8_t)now[0], (uint8_t)now[3] };
+        tune = (arducam_tune_t){ (int8_t)now[1], (uint8_t)now[2], (uint8_t)now[0], (uint8_t)now[3], (uint8_t)now[4] };
         ok = now[1] >= -2 && now[1] <= 2 && arducam_set_tune(s_cam, &tune);
     }
     if (!ok) {
-        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 5. %s\n",
+        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 5; warm 0 to 4. %s\n",
                  change ? arducam_last_error() : "");
         osal_mutex_unlock(s_lock);
         http_reply_text(req, 400, text);
@@ -234,9 +234,9 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
     bool read = arducam_get_status(s_cam, &st);
     osal_mutex_unlock(s_lock);
     snprintf(text, sizeof(text),
-             "slow=%d\nae=%d\ngain=%d\nwb=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
+             "slow=%d\nae=%d\ngain=%d\nwb=%d\nwarm=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
              "wb_r=%u\nwb_b=%u\nwb_state=%u\n",
-             tune.slow, tune.ae_level, tune.gain_max, tune.awb, read ? "ok" : "no answer",
+             tune.slow, tune.ae_level, tune.gain_max, tune.awb, tune.warm, read ? "ok" : "no answer",
              st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state);
     http_reply_text(req, 200, text);
 }
