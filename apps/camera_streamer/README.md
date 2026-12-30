@@ -30,7 +30,7 @@ Watch it on a computer in the same network:
 ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4
 ```
 
-VLC works too (Open Network). `http://192.168.x.x:8080/` is a page with the video in it, and `/stats` shows counters and memory.
+VLC works too (Open Network). `http://192.168.x.x:8080/` is a page with the video in it, and `/stats` shows counters and memory. For the camera's own streams it also shows where the time of the last picture went: `wait_ms` until the sensor had made it, `read_ms` reading it from the camera, `send_ms` sending it.
 
 ## The camera
 
@@ -128,6 +128,7 @@ With `camera-mjpeg` and `camera-raw` the sensor's limits can be read and changed
 curl 'http://192.168.x.x:8080/cam'                      # the limits, and the gain, exposure and brightness the sensor is at
 curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (a number: 0 automatic, 5 the sensor's own, 6 hold), warm
 curl 'http://192.168.x.x:8080/cam?mains=60&tnr=0'       # more limits: mains (0, 50, 60), expo (0, 1), tnr (0, 1), linehz
+curl 'http://192.168.x.x:8080/cam?ahead=0'              # camera-mjpeg: do not work one picture ahead (cam.ahead)
 curl 'http://192.168.x.x:8080/cam?measure=10'           # count the sensor's pictures for 10 s: measured_line_hz is the value for cam.linehz
 curl 'http://192.168.x.x:8080/cam?reset=1'              # set the sensor up again
 curl 'http://192.168.x.x:8080/cam?calibrate=1'          # camera-mjpeg: find the white balance again (no pictures for 3 to 5 s)
@@ -172,6 +173,7 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `cam.linehz` | `0` | the lines the sensor reads in a second, as `cam_lab.py HOST linerate` measured it, for `cam.mains`. `0`: 21168, which is this board's 63 pictures a second of 336 lines |
 | `cam.warm` | `0` | with `cam.wb` `auto`: `0` makes white surfaces white without any colour, `1` to `4` leave them warmer, as phones show the light of a room's lamps |
 | `cam.jpegwb` | `1` | `camera-mjpeg` only: find the white balance on small uncompressed pictures before the JPEG pictures start (3 to 5 s), because in JPEG the board sees no pixels. `0`: the sensor's own white balance, as before |
+| `cam.ahead` | `1` | `camera-mjpeg` only: work one picture ahead. A JPEG of up to 40 KB is read into the board's memory whole, and the sensor makes the next picture while this one is sent. At 800 x 600 with `cam.slow` 2 the stream gave 7.1 to 7.4 pictures a second with it and 4.7 to 4.8 without (pictures of 22 to 28 KB, one viewer, `video.fps` 30). Takes 40 KB of memory. `0`: every picture goes from the camera straight to the viewer, as larger JPEGs always do |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
 | `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
 
