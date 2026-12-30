@@ -123,49 +123,63 @@ static bool take(arducam_t *cam, const char *step, uint32_t *bytes)
 }
 
 /* Colour bars as 160 x 120 YUYV: the length is known, and the bytes show
- * the order in which the ArduChip hands out Y, U and V. */
-static void check_yuyv(arducam_t *cam)
+ * the order in which the ArduChip hands out Y, U and V. Taken once for
+ * each setting of the ArduChip's timing register (bit 1: the level of
+ * VSYNC, bit 3: the edge of the pixel clock), to find the one that fits
+ * this sensor. Returns that setting, or -1 if none gave a whole picture. */
+static int check_yuyv(arducam_t *cam)
 {
     enum { W = 160, H = 120, LINE = W * 2 };
+    static const uint8_t TIMING[] = { 0x02, 0x00, 0x0A, 0x08 };
     uint8_t *line = (uint8_t *)s_buf;
-    uint32_t bytes = 0;
+    int good = -1;
     if (!arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, W, H) || !arducam_test_pattern(cam, true)) {
         result(false, "YUYV set-up", "%s", arducam_last_error());
-        return;
+        return -1;
     }
     osal_sleep_ms(300);
     report_rate(cam, "YUYV rate");
-    if (!take(cam, "YUYV capture", &bytes)) {
-        return;
-    }
-    result(bytes == W * H * 2, "YUYV length", "%u bytes, %d expected for %d x %d",
-           (unsigned)bytes, W * H * 2, W, H);
-    for (int y = 0; y <= H / 2; y++) {
-        if (!arducam_fifo_read(cam, line, LINE)) {
-            result(false, "YUYV read", "%s", arducam_last_error());
-            return;
+    for (int t = 0; t < COUNT(TIMING); t++) {
+        uint32_t bytes = 0;
+        char step[20];
+        snprintf(step, sizeof(step), "timing 0x%02X", TIMING[t]);
+        if (!arducam_chip_write(cam, ARDUCAM_REG_TIMING, TIMING[t]) || !take(cam, step, &bytes)) {
+            continue;
         }
-        if (y == 0 || y == H / 2) {
-            printf("     line %3d, 4 bytes in the middle of each of 8 bars:\n     ", y);
-            for (int bar = 0; bar < 8; bar++) {
-                const uint8_t *px = line + (bar * (W / 8) + W / 16) * 2;
-                printf(" %02X%02X%02X%02X", px[0], px[1], px[2], px[3]);
+        if (bytes == W * H * 2 && good < 0) {
+            good = TIMING[t];
+        }
+        for (int y = 0; y <= H / 2 && bytes >= LINE * (H / 2 + 1); y++) {
+            if (!arducam_fifo_read(cam, line, LINE)) {
+                result(false, "YUYV read", "%s", arducam_last_error());
+                return good;
             }
-            printf("\n     first 8 bytes:   ");
-            for (int i = 0; i < 8; i++) {
-                printf(" %02X", line[i]);
+            if (y == 0 || y == H / 2) {
+                printf("       line %3d, first 8 bytes:", y);
+                for (int i = 0; i < 8; i++) {
+                    printf(" %02X", line[i]);
+                }
+                printf("\n       4 bytes in each of 8 bars:");
+                for (int bar = 0; bar < 8; bar++) {
+                    const uint8_t *px = line + (bar * (W / 8) + W / 16) * 2;
+                    printf(" %02X%02X%02X%02X", px[0], px[1], px[2], px[3]);
+                }
+                printf("\n");
             }
-            printf("\n");
         }
     }
+    result(good >= 0, "YUYV length", "%d bytes expected for %d x %d; timing %s", W * H * 2, W, H,
+           good >= 0 ? "found" : "not found");
+    return good;
 }
 
 /* A real picture as 320 x 240 JPEG: it must start with FF D8 and hold the
  * end mark FF D9. Leaves the picture in the FIFO. */
-static bool check_jpeg(arducam_t *cam, uint32_t *bytes)
+static bool check_jpeg(arducam_t *cam, uint8_t timing, uint32_t *bytes)
 {
     uint8_t *buf = (uint8_t *)s_buf;
-    if (!arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240)) {
+    if (!arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240) ||
+        !arducam_chip_write(cam, ARDUCAM_REG_TIMING, timing)) {
         result(false, "JPEG set-up", "%s", arducam_last_error());
         return false;
     }
@@ -312,8 +326,8 @@ void app_main(void)
         if (!arducam_reset(cam)) {
             result(false, "reset", "%s", arducam_last_error());
         } else {
-            check_yuyv(cam);
-            if (check_jpeg(cam, &bytes)) {
+            int timing = check_yuyv(cam);
+            if (check_jpeg(cam, timing >= 0 ? (uint8_t)timing : 0x00, &bytes)) {
                 len = bytes < SAMPLE ? (bytes & ~(size_t)3) : SAMPLE;
                 if (!check_fifo(cam, len)) {
                     len = 0;        /* nothing to compare the clocks with */
