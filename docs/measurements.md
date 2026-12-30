@@ -125,7 +125,7 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 | `11_protobuf` | 186 KB (no Wi-Fi) |
 | `12_cpp` | 919 KB |
 | `13_ws_h2` | 981 KB |
-| `camera_streamer` | 970 KB with the camera (29 December 2026); 924 KB before |
+| `camera_streamer` | 982 KB (30 December 2026, with the white balance by the board, the noise filter and the exposure of whole flickers); 970 KB with the camera (29 December 2026); 924 KB before |
 | `app_tests` | 965 KB (84 tests) |
 | `app_tests/integration` | 1079 KB (72 tests); 1086 KB with the settings of `./run.sh integration stress` |
 | `app_tests/internet` | 914 KB |
@@ -264,3 +264,13 @@ Tinted rows by the sensor's limits (`arducam_set_tune()`). 160 x 120 YUYV of a s
 | 4 | 2 | 1.3 | 128 | 0.2 | 16 | 105 ms |
 
 At 320 x 240 (6 pictures each): 3.8 tinted rows a picture at `slow` 1 (31 a second, gain 2.8), 0.0 at `slow` 2 (15 a second, gain 1.3). Colour bars at 160 x 120 with `slow` 2 and 4 and at 320 x 240 with `slow` 2: no wrong top bit in 6 pictures each. Brightness: mean Y 85, 129 and 154 at `ae_level` -2, 0 and 2 (2 pictures each). White balance at `slow` 2, mean U and V: automatic 125 and 125; sunny 114 and 163; office 135 and 152; home 151 and 137 (2 pictures each, one lamp). JPEG 640 x 480: 31, 15 and 8 pictures a second at `slow` 1, 2 and 4, of 16.5 to 19 KB; at 8 a second the sensor's brightness reading was 29, against about 60 in the other runs, 3 s after the set-up, so the exposure had probably not settled; how long it needs was not measured. `camera_streamer` grew by 1280 bytes with these calls and its settings.
+
+**Not from the board:** the noise filter (`tnr`) on a computer, 30 December 2026, with pictures of 160 x 120 made there: a still scene with slopes, an edge and a thin line, Gaussian noise on every byte, 240 pictures measured after 60. The figures are the standard deviation of one byte over the pictures, as a mean over the bytes, and the shift of the mean.
+
+| Noise in, Y and U/V | Out, Y | Out, U/V | Shift of the mean |
+|---|---|---|---|
+| 1.2 and 1.6 | 0.80 | 0.76 | under 0.01 |
+| 1.3 and 1.75 | 0.85 | 0.81 | under 0.01 |
+| 1.4 and 1.9 | 0.90 | 0.86 | under 0.01 |
+
+A block that was 3, 5, 8, 12 or 30 counts brighter than a flat background for ten pictures left a trail in Y of 1.5, 1.9, 1.2, 0.1 and 0.1 counts in the first picture after it had gone, and 0.2 to 0.3 or less four pictures later. A step in brightness of 5 % lagged by 1.5 counts in the first picture and 0.2 in the fourth; 10 % by 0.4; 30 % passed at once. A level that moved by 1 or 2 counts without any noise was followed to the end within 20 pictures; with rounding to the nearest value in place of the filter's changing rounding it stayed 1.5 counts off for ever. The sensor's real noise is not Gaussian and has the tinted rows on top, so the camera's figures will differ.

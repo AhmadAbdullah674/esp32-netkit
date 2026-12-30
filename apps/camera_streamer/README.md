@@ -72,7 +72,7 @@ STREAM READY http://192.168.x.x:8080/stream.mjpeg
 video: camera, JPEG, 640 x 480, at most 10 pictures a second
 ```
 
-The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure and gain are the sensor's own; the `cam.` settings below set their limits. White balance is worked out by the board from the pictures (component `cam3a`), because the sensor's own takes the scene's average for grey: with two red boxes in view it showed a white wall as R 153, G 173, B 168, and the board's as R 160, G 160, B 161 in the same run. In the mode `camera-mjpeg` the board sees no pixels, so it finds the white balance on small uncompressed pictures at the start and keeps it; `/cam?calibrate=1` finds it again when the light has changed. In room light uncompressed pictures show thin horizontal lines with a blue or yellow tint, the sensor's noise, unless its clock is slowed: at 160 x 120 with Wi-Fi off, 12.8 rows a picture had the tint at `cam.slow` 1, 0.8 at 2 (the default for uncompressed pictures) and 0.1 at 4. The colour figures were measured on single pictures over the serial cable; the live streams were not measured with these settings yet.
+The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure and gain are the sensor's own; the `cam.` settings below set their limits. For uncompressed pictures the exposure is also made to last whole flickers of 60 Hz lamps (`cam.mains`) and a filter takes out a part of the grain (`cam.tnr`); both were written without a camera at hand and have not run on one yet. White balance is worked out by the board from the pictures (component `cam3a`), because the sensor's own takes the scene's average for grey: with two red boxes in view it showed a white wall as R 153, G 173, B 168, and the board's as R 160, G 160, B 161 in the same run. In the mode `camera-mjpeg` the board sees no pixels, so it finds the white balance on small uncompressed pictures at the start and keeps it; `/cam?calibrate=1` finds it again when the light has changed. In room light uncompressed pictures show thin horizontal lines with a blue or yellow tint, the sensor's noise, unless its clock is slowed: at 160 x 120 with Wi-Fi off, 12.8 rows a picture had the tint at `cam.slow` 1, 0.8 at 2 (the default for uncompressed pictures) and 0.1 at 4. The colour figures were measured on single pictures over the serial cable; the live streams were not measured with these settings yet.
 
 ## Frames from the computer (standing in for the camera)
 
@@ -126,14 +126,16 @@ With `camera-mjpeg` and `camera-raw` the sensor's limits can be read and changed
 
 ```
 curl 'http://192.168.x.x:8080/cam'                      # the limits, and the gain, exposure and brightness the sensor is at
-curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (a number: 0 automatic, 5 the sensor's own), warm
+curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (a number: 0 automatic, 5 the sensor's own, 6 hold), warm
+curl 'http://192.168.x.x:8080/cam?mains=60&tnr=0'       # more limits: mains (0, 50, 60), expo (0, 1), tnr (0, 1), linehz
+curl 'http://192.168.x.x:8080/cam?measure=10'           # count the sensor's pictures for 10 s: measured_line_hz is the value for cam.linehz
 curl 'http://192.168.x.x:8080/cam?reset=1'              # set the sensor up again
 curl 'http://192.168.x.x:8080/cam?calibrate=1'          # camera-mjpeg: find the white balance again (no pictures for 3 to 5 s)
 curl 'http://192.168.x.x:8080/reg?b=1&r=13'             # one register of the sensor, in hex: bank 1 (0 is the DSP), register 0x13
 curl 'http://192.168.x.x:8080/reg?b=1&r=24&v=38'        # write it first; &n=16 reads 16 in a row
 ```
 
-A change made this way is lost at the next restart; the settings `cam.slow`, `cam.ae`, `cam.gain` and `cam.wb` are what the board starts with. `/reg` answers only after `./run.sh camera_streamer set cam.lab 1`, because a wrong value can stop the sensor until the next reset (register 0x11 with 0x07 does). A single picture (`/frame.yuv`, `/snapshot.jpg`) carries the sensor's gain, exposure and brightness in the header `X-Cam`.
+A change made this way is lost at the next restart; the `cam.` settings in the table below are what the board starts with. `/reg` answers only after `./run.sh camera_streamer set cam.lab 1`, because a wrong value can stop the sensor until the next reset. Register 0x11 of the sensor, its clock, did that with the value 0x07, so `/reg` refuses to write it (`cam.slow` sets the clock), and the bank register 0xFF as well. A single picture (`/frame.yuv`, `/snapshot.jpg`) carries the sensor's gain, exposure and brightness in the header `X-Cam`.
 
 [tools/cam_lab.py](../../tools/cam_lab.py) uses these to measure pictures from this computer: brightness and clipped pixels, the colour of the most common bright surface (a white wall should come out with equal R, G and B), noise from picture to picture, tinted rows, and the bands of a flickering lamp. It needs `camera-raw` and Python only.
 
@@ -141,7 +143,12 @@ A change made this way is lost at the next restart; the settings `cam.slow`, `ca
 python3 tools/cam_lab.py 192.168.x.x:8080 status
 python3 tools/cam_lab.py 192.168.x.x:8080 set slow=4
 python3 tools/cam_lab.py 192.168.x.x:8080 shot -n 8 -o out -t try1     # measure 8 pictures, write out/try1.png
+python3 tools/cam_lab.py 192.168.x.x:8080 linerate                     # the lines the sensor reads in a second, for cam.linehz
+python3 tools/cam_lab.py 192.168.x.x:8080 flicker                      # is the exposure a whole number of flickers?
+python3 tools/cam_lab.py 192.168.x.x:8080 tnr                          # noise with the filter off and on
 ```
+
+The filter changes what `shot` measures: `set tnr=0` first to measure the sensor itself. `regs`, `wbwrites`, `longframe` and `bpc` are described at the top of the script; [docs/video.md](../../docs/video.md#noise-flicker-and-exposure-written-not-yet-run-on-a-camera) says in which order to use them on the first run with a camera.
 
 One such try took 2.8 s for 8 pictures of 160 x 120, against several minutes for a change that needs a flash.
 
@@ -158,7 +165,11 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `cam.ae` | `0` | `-2` to `2`: how bright the sensor makes the picture (mean brightness 99, 107, 117, 126 and 132 of 255 in one room) |
 | `cam.gain` | `8` | the highest gain the sensor may use: `2`, `4`, `8`, `16`, `32`, `64` or `128`. Lower gives a darker picture when the light does not suffice |
 | `cam.lab` | `0` | `1` allows `/reg`, which reads and writes single registers of the sensor (see "Tuning the picture while it runs") |
-| `cam.wb` | `auto` | white balance. `auto`: the board works it out from the pictures (uncompressed modes; for JPEG see `cam.jpegwb`). `sensor`: the sensor's own, which tints the picture when a large coloured object is in view. `sunny`, `cloudy`, `office`, `home`: fixed |
+| `cam.wb` | `auto` | white balance. `auto`: the board works it out from the pictures (uncompressed modes; for JPEG see `cam.jpegwb`). `sensor`: the sensor's own, which tints the picture when a large coloured object is in view. `sunny`, `cloudy`, `office`, `home`: fixed. `hold`: the gains `auto` arrived at, fixed; only useful over HTTP (`/cam?wb=6`) while the board runs, for a scene of one pale colour |
+| `cam.mains` | `60`; `0` for `camera-mjpeg` | the frequency of the mains power, `50` or `60`: the exposure lasts whole flickers of the lamps, so that they leave no moving bands. With `60` the sensor's frame gets 18 lines longer at 160 x 120, so that 4 whole flickers fit (5 % fewer pictures a second from the sensor). **Set `50` where the mains has 50 Hz:** the frame then keeps its length and the sensor is told to stop at 3 flickers; if it does not (`cam_lab.py HOST flicker` says), add `cam.expo 1`. `0`: as before, the sensor finds 50 or 60 itself and the longest exposure is 3.8 flickers of a 60 Hz lamp. Not yet run on a camera |
+| `cam.expo` | `0` | `1`: the board sets the exposure, in whole flickers, and the sensor only the gain. For the case that the sensor's own exposure does not reach 4 whole flickers with `cam.mains` (`cam_lab.py HOST flicker` says). Needs `cam.mains` 50 or 60. Not yet run on a camera |
+| `cam.tnr` | `1`; `0` for `camera-mjpeg` | `1`: less grain in uncompressed pictures up to 160 x 120, by mixing each picture with the one before it; things that move by a little leave a faint trail for up to four pictures. Takes 38 KB of memory. Larger pictures and JPEG are not filtered. Not yet run on a camera |
+| `cam.linehz` | `0` | the lines the sensor reads in a second, as `cam_lab.py HOST linerate` measured it, for `cam.mains`. `0`: 21168, which is this board's 63 pictures a second of 336 lines |
 | `cam.warm` | `0` | with `cam.wb` `auto`: `0` makes white surfaces white without any colour, `1` to `4` leave them warmer, as phones show the light of a room's lamps |
 | `cam.jpegwb` | `1` | `camera-mjpeg` only: find the white balance on small uncompressed pictures before the JPEG pictures start (3 to 5 s), because in JPEG the board sees no pixels. `0`: the sensor's own white balance, as before |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
