@@ -40,6 +40,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 | `net_ws_h2` | `ws_h2_open()`, `ws_h2_connect()`, `ws_h2_wait()` | several WebSockets on one HTTP/2 connection: streams, flow control, the receiving task |
 | `nghttp2`, `nanopb` | (libraries) | how to build the code in `third_party/` |
 | `arducam` | `arducam_open()`, `arducam_check_chip()`, `arducam_sensor_id()`, `arducam_capture()`, `arducam_fifo_read()` | the Arducam Mini 2MP Plus camera board: OV2640 over I2C, ArduChip and its FIFO over SPI; pictures as YUYV or JPEG |
+| `cam3a` | `cam3a_begin()`, `cam3a_feed()`, `cam3a_end()` | white balance worked out from YUYV pictures as their bytes pass: it looks at 600 pixels of each, counts the bright ones that are nearly without colour, and gives the red and blue gains to write to the sensor. Portable C, 80 bytes of state, no allocation. `arducam` uses it |
 | `frame_src` | `frame_src_synth()`, `frame_src_http()`, `frame_src_camera()` | where frames come from: a test pattern, a computer, the Arducam |
 | `h264_ipcm` | `h264_slice_head()`, `h264_mb_gap()`, `h264_key_picture_size()` | the bits of an uncompressed H.264 stream |
 | `fmp4` | `fmp4_init_segment()`, `fmp4_fragment_head()` | MP4 boxes |

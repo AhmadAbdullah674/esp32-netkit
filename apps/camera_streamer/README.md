@@ -72,7 +72,7 @@ STREAM READY http://192.168.x.x:8080/stream.mjpeg
 video: camera, JPEG, 640 x 480, at most 10 pictures a second
 ```
 
-The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure, gain and white balance are the sensor's own; the `cam.` settings below set their limits. In room light uncompressed pictures show thin horizontal lines with a blue or yellow tint, the sensor's noise, unless its clock is slowed: at 160 x 120 with Wi-Fi off, 12.8 rows a picture had the tint at `cam.slow` 1, 0.8 at 2 (the default for uncompressed pictures) and 0.1 at 4. A lower `cam.gain` alone left 9 to 11 and made the picture darker. The live streams were not measured with these settings yet.
+The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure and gain are the sensor's own; the `cam.` settings below set their limits. White balance is worked out by the board from the pictures (component `cam3a`), because the sensor's own takes the scene's average for grey: with two red boxes in view it showed a white wall as R 153, G 173, B 168, and the board's as R 160, G 160, B 161 in the same run. In the mode `camera-mjpeg` the board sees no pixels, so it finds the white balance on small uncompressed pictures at the start and keeps it; `/cam?calibrate=1` finds it again when the light has changed. In room light uncompressed pictures show thin horizontal lines with a blue or yellow tint, the sensor's noise, unless its clock is slowed: at 160 x 120 with Wi-Fi off, 12.8 rows a picture had the tint at `cam.slow` 1, 0.8 at 2 (the default for uncompressed pictures) and 0.1 at 4. The colour figures were measured on single pictures over the serial cable; the live streams were not measured with these settings yet.
 
 ## Frames from the computer (standing in for the camera)
 
@@ -126,8 +126,9 @@ With `camera-mjpeg` and `camera-raw` the sensor's limits can be read and changed
 
 ```
 curl 'http://192.168.x.x:8080/cam'                      # the limits, and the gain, exposure and brightness the sensor is at
-curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (wb as a number, 0 is automatic)
+curl 'http://192.168.x.x:8080/cam?slow=4&ae=-1'         # change limits: slow, ae, gain, wb (a number: 0 automatic, 5 the sensor's own), warm
 curl 'http://192.168.x.x:8080/cam?reset=1'              # set the sensor up again
+curl 'http://192.168.x.x:8080/cam?calibrate=1'          # camera-mjpeg: find the white balance again (no pictures for 3 to 5 s)
 curl 'http://192.168.x.x:8080/reg?b=1&r=13'             # one register of the sensor, in hex: bank 1 (0 is the DSP), register 0x13
 curl 'http://192.168.x.x:8080/reg?b=1&r=24&v=38'        # write it first; &n=16 reads 16 in a row
 ```
@@ -154,10 +155,12 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `video.size` | `160x120`; `640x480` for `camera-mjpeg` | size of the board's test pattern and of the camera's pictures |
 | `video.fps` | `5`; `10` for `camera-mjpeg` | frames a second of the board's test pattern and of the camera |
 | `cam.slow` | `2`; `1` for `camera-mjpeg` | `1`, `2` or `4`: the sensor's clock divided once more. Longer exposure and fewer tinted lines, and the sensor makes that many times fewer pictures (63, 31 or 16 a second at 160 x 120). No effect on uncompressed pictures wider than 320, and `4` counts as `2` for those wider than 160 |
-| `cam.ae` | `0` | `-2` to `2`: how bright the sensor makes the picture (mean brightness 85, 129 and 154 at -2, 0 and 2 in one room) |
+| `cam.ae` | `0` | `-2` to `2`: how bright the sensor makes the picture (mean brightness 99, 107, 117, 126 and 132 of 255 in one room) |
 | `cam.gain` | `8` | the highest gain the sensor may use: `2`, `4`, `8`, `16`, `32`, `64` or `128`. Lower gives a darker picture when the light does not suffice |
 | `cam.lab` | `0` | `1` allows `/reg`, which reads and writes single registers of the sensor (see "Tuning the picture while it runs") |
-| `cam.wb` | `auto` | white balance: `auto`, or fixed for `sunny`, `cloudy`, `office` or `home` light |
+| `cam.wb` | `auto` | white balance. `auto`: the board works it out from the pictures (uncompressed modes; for JPEG see `cam.jpegwb`). `sensor`: the sensor's own, which tints the picture when a large coloured object is in view. `sunny`, `cloudy`, `office`, `home`: fixed |
+| `cam.warm` | `0` | with `cam.wb` `auto`: `0` makes white surfaces white without any colour, `1` to `4` leave them warmer, as phones show the light of a room's lamps |
+| `cam.jpegwb` | `1` | `camera-mjpeg` only: find the white balance on small uncompressed pictures before the JPEG pictures start (3 to 5 s), because in JPEG the board sees no pixels. `0`: the sensor's own white balance, as before |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
 | `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
 
