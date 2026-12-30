@@ -36,6 +36,7 @@ static uint32_t s_buf[CHUNK / 4];       /* uint32_t: aligned for SPI */
 static uint32_t s_period_ms;
 static bool s_jpeg;                     /* else YUYV */
 static uint32_t s_raw_bytes;            /* length of every YUYV picture */
+static int s_width, s_height;
 static cam_http_stats_t s_stats;
 static bool s_lab;                      /* /reg is allowed */
 
@@ -52,6 +53,8 @@ bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int heig
     }
     s_jpeg = format == ARDUCAM_FORMAT_JPEG;
     s_raw_bytes = (uint32_t)width * (uint32_t)height * 2u;
+    s_width = width;
+    s_height = height;
     s_period_ms = 1000u / (uint32_t)fps;
     s_cam = cam;
     return true;
@@ -194,6 +197,15 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
     (void)arg;
     if (s_cam == NULL || !osal_mutex_lock(s_lock, LOCK_TIMEOUT_MS)) {
         http_reply_text(req, 503, "the camera is not running or busy\n");
+        return;
+    }
+    /* reset=1: set the sensor up again, which undoes every register that
+     * was written through /reg. */
+    if (http_req_param(req, "reset", value, sizeof(value)) &&
+        !arducam_set_mode(s_cam, s_jpeg ? ARDUCAM_FORMAT_JPEG : ARDUCAM_FORMAT_YUYV, s_width, s_height)) {
+        snprintf(text, sizeof(text), "the sensor was not set up again: %s\n", arducam_last_error());
+        osal_mutex_unlock(s_lock);
+        http_reply_text(req, 502, text);
         return;
     }
     arducam_get_tune(s_cam, &tune);

@@ -30,6 +30,8 @@
  *                      control arrived at, as lines of name=value.
  *                      /cam?slow=4&ae=-1&gain=8&wb=0 changes limits first;
  *                      wb is a number, 0 for automatic (arducam_awb_t).
+ *                      /cam?reset=1 sets the sensor up again first, which
+ *                      undoes what was written through /reg.
  *     /reg?b=1&r=13    one register of the sensor, in hex: b is the bank
  *                      (0 DSP, 1 sensor), r the register. &v=e5 writes
  *                      it first, &n=16 reads that many in a row. Only
