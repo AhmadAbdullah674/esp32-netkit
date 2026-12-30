@@ -101,7 +101,7 @@ TEST_CASE("arducam: limits that are not allowed are refused", "[arducam]")
         { 0, 8, 0, ARDUCAM_AWB_AUTO },          /* slow */
         { 0, 8, 3, ARDUCAM_AWB_AUTO },
         { 0, 8, 8, ARDUCAM_AWB_AUTO },
-        { 0, 8, 1, ARDUCAM_AWB_HOME + 1 },      /* white balance */
+        { 0, 8, 1, ARDUCAM_AWB_SENSOR + 1 },    /* white balance */
     };
     for (int i = 0; i < (int)(sizeof(BAD) / sizeof(BAD[0])); i++) {
         TEST_ASSERT_FALSE(arducam_set_tune(cam, &BAD[i]));

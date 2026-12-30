@@ -268,11 +268,19 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
 /* ---- Exposure, gain and white balance ---------------------------------- */
 
 typedef enum {
-    ARDUCAM_AWB_AUTO,       /* the sensor balances the colours itself */
-    ARDUCAM_AWB_SUNNY,      /* fixed colour gains for these kinds of light */
+    ARDUCAM_AWB_AUTO,       /* YUYV: this driver balances the colours, from the pictures as
+                               they are read (component cam3a): it steers the sensor's red
+                               and blue gains until bright surfaces without colour stay
+                               without colour. JPEG, where the driver sees no pixels: as
+                               ARDUCAM_AWB_SENSOR */
+    ARDUCAM_AWB_SUNNY,      /* fixed colour gains for these kinds of light, from esp32-camera */
     ARDUCAM_AWB_CLOUDY,
     ARDUCAM_AWB_OFFICE,
     ARDUCAM_AWB_HOME,
+    ARDUCAM_AWB_SENSOR,     /* the sensor balances the colours itself. It takes the scene's
+                               average for grey, so a large coloured object tints the rest:
+                               with two red boxes in view a white wall came out as R 149,
+                               G 169, B 158 */
 } arducam_awb_t;
 
 /*
@@ -280,7 +288,9 @@ typedef enum {
  * balance. The sensor does the control; nothing is computed here.
  */
 typedef struct {
-    int8_t ae_level;        /* brightness the exposure aims for: -2 (dark) to 2 (bright) */
+    int8_t ae_level;        /* brightness the exposure aims for: -2 (dark) to 2 (bright).
+                               In one room the mean brightness of the picture was 99, 107,
+                               117, 126 and 132 of 255 for -2 to 2 */
     uint8_t gain_max;       /* highest gain: 2, 4, 8, 16, 32, 64 or 128. Lower: a darker
                                picture when the light does not suffice, and a little less
                                noise */
@@ -315,6 +325,10 @@ typedef struct {
     uint16_t exposure;      /* the exposure in use, in lines of the sensor */
     uint8_t luma;           /* mean brightness as the sensor measures it, 0 to 255 */
     uint8_t clock_div;      /* what the sensor's clock is divided by: 1, 2 or 4 */
+    uint8_t wb_r, wb_b;     /* with ARDUCAM_AWB_AUTO and YUYV: the red and blue gains the
+                               driver has arrived at, 64 is 1.0; else 0 */
+    uint8_t wb_state;       /* then: 0 searching, 1 balanced, 2 holding the gains because
+                               too little white is in view */
 } arducam_status_t;
 
 /* Read them. A gain at gain_max means the scene is too dark for the

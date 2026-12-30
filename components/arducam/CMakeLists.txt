@@ -16,4 +16,4 @@ endif()
 idf_component_register(SRCS "arducam.c"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "${camera_dir}"
-                       PRIV_REQUIRES osal esp_driver_spi esp_driver_i2c)
+                       PRIV_REQUIRES osal cam3a esp_driver_spi esp_driver_i2c)

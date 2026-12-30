@@ -116,7 +116,7 @@ static arducam_t *open_camera(int slow)
      * clock, because the sensor makes far more of them than Wi-Fi
      * carries, and at half the clock 1 row a picture had a colour tint
      * in place of 13 (160 x 120, room light, Wi-Fi off). */
-    static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home" };
+    static const char *const WB[] = { "auto", "sunny", "cloudy", "office", "home", "sensor" };
     char wb[8] = "auto";
     arducam_tune_t tune = {
         .ae_level = (int8_t)storage_kv_get_int("cam.ae", 0),

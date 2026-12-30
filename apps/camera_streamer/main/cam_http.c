@@ -64,7 +64,7 @@ bool cam_http_start(arducam_t *cam, arducam_format_t format, int width, int heig
  * reply. */
 static sent_t send_picture(http_req_t *req, bool part)
 {
-    char head[128];
+    char head[160];
     uint32_t bytes = 0;
     bool ok;
 
@@ -76,8 +76,8 @@ static sent_t send_picture(http_req_t *req, bool part)
         arducam_status_t st = { 0 };
         arducam_get_status(s_cam, &st);
         snprintf(head, sizeof(head),
-                 "Cache-Control: no-store\r\nX-Cam: gain_x16=%u exposure=%u luma=%u clock_div=%u\r\n",
-                 st.gain_x16, st.exposure, st.luma, st.clock_div);
+                 "Cache-Control: no-store\r\nX-Cam: gain_x16=%u exposure=%u luma=%u clock_div=%u wb_r=%u wb_b=%u wb_state=%u\r\n",
+                 st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state);
     }
     /* A YUYV picture of another length would shift every picture after
      * it in a stream that has nothing between its pictures. */
@@ -191,7 +191,7 @@ void cam_http_lab(bool on)
 void cam_http_tune_handler(http_req_t *req, void *arg)
 {
     static const char *const NAME[] = { "slow", "ae", "gain", "wb" };
-    char value[12], text[176];
+    char value[12], text[224];
     arducam_tune_t tune;
     arducam_status_t st = { 0 };
     (void)arg;
@@ -225,7 +225,7 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
         ok = now[1] >= -2 && now[1] <= 2 && arducam_set_tune(s_cam, &tune);
     }
     if (!ok) {
-        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 4. %s\n",
+        snprintf(text, sizeof(text), "not changed: slow 1, 2 or 4; ae -2 to 2; gain 2 to 128; wb 0 to 5. %s\n",
                  change ? arducam_last_error() : "");
         osal_mutex_unlock(s_lock);
         http_reply_text(req, 400, text);
@@ -234,9 +234,10 @@ void cam_http_tune_handler(http_req_t *req, void *arg)
     bool read = arducam_get_status(s_cam, &st);
     osal_mutex_unlock(s_lock);
     snprintf(text, sizeof(text),
-             "slow=%d\nae=%d\ngain=%d\nwb=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n",
+             "slow=%d\nae=%d\ngain=%d\nwb=%d\nsensor=%s\ngain_x16=%u\nexposure=%u\nluma=%u\nclock_div=%u\n"
+             "wb_r=%u\nwb_b=%u\nwb_state=%u\n",
              tune.slow, tune.ae_level, tune.gain_max, tune.awb, read ? "ok" : "no answer",
-             st.gain_x16, st.exposure, st.luma, st.clock_div);
+             st.gain_x16, st.exposure, st.luma, st.clock_div, st.wb_r, st.wb_b, st.wb_state);
     http_reply_text(req, 200, text);
 }
 
