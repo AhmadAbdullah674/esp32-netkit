@@ -12,6 +12,29 @@
  * I2C: the OV2640 speaks SCCB, which is I2C with one-byte register
  * numbers. A read is sent as two messages, register number and then the
  * value, with a stop between them, as SCCB defines it.
+ *
+ * What the board taught (DevKit V1, ArduChip revision 0x73, OV2640
+ * version 0x42, December 2026). The details are at the places named.
+ *
+ * - The OV2640 sends no pictures after a reset. A capture then never
+ *   completes. It has to be set up first: arducam_set_mode().
+ * - SPI is not where pictures go wrong. One stored picture of 38400
+ *   bytes read at 8, 8, 4 and 1 MHz was the same every time. A FIFO read
+ *   has no filling byte at its start, and the next read goes on where
+ *   the last one ended, also after chip select was high in between.
+ * - The ArduChip's timing register must be 0x00 with this set-up, not
+ *   the 0x02 of Arducam's own example: see TIMING_VSYNC.
+ * - The ArduChip reports 8 bytes more than a picture has: see FIFO_EXTRA.
+ * - Uncompressed pictures arrive with wrong top bits when the sensor
+ *   sends them too fast. That limits their size and rate: see YUYV_CLOCK.
+ * - The sensor stops taking register writes when its own clock is
+ *   divided by 8 (CLKRC 0x07): see YUYV_CLOCK.
+ * - In dim light pictures show thin horizontal lines with a blue or
+ *   yellow tint, different ones in every picture. Each is a whole row
+ *   shifted by a few counts: the sensor's row noise, which its gain
+ *   amplifies. In a clip of 118 pictures there were 13 such rows a
+ *   picture at a mean brightness of 122 and 42 at 92. Not a fault of the
+ *   buses. Settings for exposure and gain are not written yet.
  */
 #include "arducam.h"
 
@@ -91,6 +114,18 @@
  * top bit; the rates were measured in the same run. clkrc is the divider
  * of the sensor's clock minus one. JPEG is not in the table: its bytes
  * are few, and the pixel divider of 8 it has always used is slow enough.
+ *
+ * What else was tried at 320 x 240, as single wrong bytes in six pictures:
+ * automatic 19000 to 23000; pixel divider 4 at the full clock 5200 to
+ * 7300; pixel divider 6 or more at the full clock gave no picture at
+ * all, because the bytes of a line no longer fit into its time. For
+ * 800 x 600 no values were found that give both a picture and no errors.
+ *
+ * Do not divide the sensor's clock by 8 (clkrc 0x07). In two runs the
+ * sensor then took no more register writes at 400 kHz, although it still
+ * answered to its address, and an ESP32 reset did not help, because the
+ * sensor keeps the value. A later reset over I2C worked; why is not
+ * known. Its I2C logic runs on the divided clock.
  */
 typedef struct {
     int max_width;          /* for pictures up to this width */
@@ -246,6 +281,9 @@ bool arducam_chip_write(arducam_t *cam, uint8_t reg, uint8_t value)
     return chip_xfer(cam, reg | CMD_WRITE, value, NULL);
 }
 
+/* The bytes come as the ArduChip stored them. Checked on the board: no
+ * filling byte before the first one, and a new read (chip select high in
+ * between) continues with the next byte of the picture. */
 bool arducam_fifo_read(arducam_t *cam, uint8_t *buf, size_t len)
 {
     if (len == 0) {

@@ -228,7 +228,25 @@ With the Arducam Mini 2MP Plus, v6.0.3, 29 December 2026: one viewer on the same
 |---|---|---|---|---|
 | `camera-mjpeg`, 640 x 480, at most 10 a second | 9.3 | 788 kbit/s, 10.5 KB a picture | (every JPEG is whole) | 178 KB |
 | `camera`, 160 x 120 at 5, through the pipeline | 4.4 | 1.07 Mbit/s | 66 of 67 | 150 KB |
+| `camera-raw`, 160 x 120, at most 5 a second | 3.9 to 4.1 (three recordings; a fourth, the first after start-up, gave 1.3) | 1.2 to 1.3 Mbit/s | (every picture is whole) | 174 KB |
 
 - One JPEG of 640 x 480 by `/snapshot.jpg`: 10.4 to 10.5 KB, 0.18 to 0.33 s from request to last byte.
 - The video task left 3.7 KB of its 6 KB stack unused with the camera.
 - Nearly every picture through the pipeline was a key picture, with `video.threshold` 3 and a scene that stood still. The cause has not been looked into.
+- One uncompressed picture of 160 x 120 by `/frame.yuv`: 38400 bytes, 0.40 to 0.70 s. With `video.fps` 10 the raw stream gave 4.8 pictures a second.
+- The three rows above were measured before the sensor's clock for uncompressed pictures was changed (next table), and not again since.
+
+Wrong bytes in uncompressed pictures, by the sensor's clocks. Counted on six pictures of the sensor's colour bars at each setting, without Wi-Fi, 29 December 2026: single bytes far from both neighbours of their kind. About 20 to 90 of them at 160 x 120 are the scene showing through the bars, not errors; "top bit" counts only bytes whose top bit is the wrong one.
+
+| Size | Sensor's clock, pixel divider | Pictures a second | Wrong top bits in six pictures |
+|---|---|---|---|
+| 160 x 120 | full, automatic (as first written) | 62 to 63 | 716 to 1060 |
+| 160 x 120 | full, 8 (the driver now) | 63 | 0 |
+| 320 x 240 | full, automatic | 62 to 63 | 18600 to 22900 |
+| 320 x 240 | half, 4 (the driver now) | 31 | 0 |
+| 640 x 480 | full, automatic | 31 | 144000 to 148100 |
+| 640 x 480 | a quarter, 2 (the driver now) | 8 | 0 |
+| 800 x 600 | full, automatic | 31 | 251100 to 252200 |
+| 800 x 600 | every other value tried | no picture | |
+
+The driver's own set-up, checked the same way afterwards: 0 wrong top bits at 160 x 120, 240 x 180, 320 x 240, 480 x 360 and 640 x 480. One stored 160 x 120 picture read at 8, 8, 4 and 1 MHz: 0 of 38400 bytes differed.

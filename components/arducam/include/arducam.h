@@ -201,6 +201,9 @@ typedef enum {
  * 160 x 120, 31 at 320 x 240 and 8 at 640 x 480, as measured; other
  * widths get the rate of the next larger one of these.
  *
+ * Until this has been called once, the sensor sends no pictures and
+ * arducam_capture() fails.
+ *
  * False if the size is not allowed or the sensor did not answer.
  */
 bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height);
@@ -208,6 +211,10 @@ bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int he
 /*
  * Replace the picture by eight vertical colour bars made in the sensor,
  * or return to the real picture. Call it after arducam_set_mode().
+ * The sensor lays the bars over the picture, and bright parts of the
+ * scene show through them, so the bytes are not the same in every
+ * picture. The bars change every data line between neighbouring bytes,
+ * which makes them a hard test of the path from the sensor to the FIFO.
  */
 bool arducam_test_pattern(arducam_t *cam, bool on);
 

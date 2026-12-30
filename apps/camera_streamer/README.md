@@ -39,26 +39,40 @@ An Arducam Mini 2MP Plus, wired as in [14_camera_probe](../../examples/14_camera
 ```
 ./run.sh camera_streamer set-source camera          # through the pipeline: /stream.mp4
 ./run.sh camera_streamer set-source camera-mjpeg    # the camera's own JPEGs: /stream.mjpeg
+./run.sh camera_streamer set-source camera-raw      # its pictures not compressed: /stream.yuv
 ```
 
 Restart the board after either.
 
-| | `camera` | `camera-mjpeg` |
-|---|---|---|
-| The sensor sends | uncompressed pictures (YUYV) | JPEG pictures |
-| The board | turns them into H.264 without compression, as for the other sources | carries the bytes from the camera to the viewer |
-| Watch | `ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4` | `http://192.168.x.x:8080/` in a browser, or `ffplay http://192.168.x.x:8080/stream.mjpeg` |
-| One picture | | `http://192.168.x.x:8080/snapshot.jpg` |
-| Size without `video.size` | 160 x 120 | 640 x 480 |
-| Rate without `video.fps` | 5 a second | at most 10 a second |
-| Sizes | 4:3 with a width divisible by 16; only 160 x 120 was tried | 4:3 with a width divisible by 4, up to 1600 x 1200 |
+| | `camera` | `camera-mjpeg` | `camera-raw` |
+|---|---|---|---|
+| The sensor sends | uncompressed pictures (YUYV) | JPEG pictures | uncompressed pictures (YUYV) |
+| The board | turns them into H.264 without compression, as for the other sources | carries the bytes from the camera to the viewer | carries the bytes from the camera to the viewer |
+| Stream | `/stream.mp4` | `/stream.mjpeg` | `/stream.yuv`: one picture after another, nothing between them |
+| One picture | | `/snapshot.jpg` | `/frame.yuv` |
+| In a browser | `/` if the browser accepts the stream | `/` | `/` (the page turns YUYV into colours itself) |
+| Size without `video.size` | 160 x 120 | 640 x 480 | 160 x 120 |
+| Rate without `video.fps` | 5 a second | at most 10 a second | at most 5 a second |
+| Sizes | 4:3, width divisible by 16, up to 640 x 480; only 160 x 120 was tried | 4:3, width divisible by 4, up to 1600 x 1200 | 4:3, width divisible by 4, up to 640 x 480 |
+
+Players for the three streams:
+
+```
+ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4
+ffplay http://192.168.x.x:8080/stream.mjpeg
+ffplay -fflags nobuffer -f rawvideo -pixel_format yuyv422 -video_size 160x120 -framerate 5 http://192.168.x.x:8080/stream.yuv
+```
+
+A raw stream says nothing about its size: `-video_size` must be the size the board runs at, or the picture is scrambled. To keep a clip, with the time it really took: `ffmpeg -f rawvideo -pixel_format yuyv422 -video_size 160x120 -use_wallclock_as_timestamps 1 -i http://192.168.x.x:8080/stream.yuv -t 20 -fps_mode vfr clip.mp4`.
+
+Uncompressed pictures are limited to 640 x 480, and the sensor sends them more slowly the larger they are (63, 31 and 8 a second at 160 x 120, 320 x 240 and 640 x 480): the camera board stores wrong bytes when they come faster ([docs/video.md](../../docs/video.md#the-arducam-mini-2mp-plus)). JPEG has no such limit.
 
 ```
 STREAM READY http://192.168.x.x:8080/stream.mjpeg
 video: camera, JPEG, 640 x 480, at most 10 pictures a second
 ```
 
-The camera takes one picture at a time, so two viewers of the MJPEG stream get half the rate each. Exposure and white balance are the sensor's own; there are no settings for them yet.
+The camera takes one picture at a time, so two viewers of the MJPEG or the raw stream get half the rate each. Exposure and white balance are the sensor's own; there are no settings for them yet. In dim light the pictures show thin horizontal lines with a blue or yellow tint, which is the sensor's noise at high gain.
 
 ## Frames from the computer (standing in for the camera)
 
@@ -112,7 +126,7 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `video.src` | (not set) | `pattern`, `http://<computer>:8090`, `camera` or `camera-mjpeg` |
+| `video.src` | (not set) | `pattern`, `http://<computer>:8090`, `camera`, `camera-mjpeg` or `camera-raw` |
 | `video.size` | `160x120`; `640x480` for `camera-mjpeg` | size of the board's test pattern and of the camera's pictures |
 | `video.fps` | `5`; `10` for `camera-mjpeg` | frames a second of the board's test pattern and of the camera |
 | `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
@@ -129,7 +143,7 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | Sink | `components/video` (`video_sink.h`) | the interface for "where the stream goes" |
 | HTTP sink | `components/stream_http` | serves the stream to players |
 | Camera | `components/arducam` (`arducam.h`) | the Arducam's two buses, picture size and format, its picture memory |
-| MJPEG | `main/mjpeg.c` | the camera's JPEGs to viewers, without the pipeline |
+| Camera over HTTP | `main/cam_http.c` | the camera's JPEG or YUYV pictures to viewers as they are, without the pipeline |
 
 To send the stream somewhere else, write another sink (four functions) and give it to the pipeline. The sink is told the size of every picture before its first byte, so it can send a length first.
 
@@ -162,7 +176,10 @@ With the camera (DevKit V1, one viewer on the same Wi-Fi, 15 seconds each, 29 De
 |---|---|---|---|---|---|
 | `camera-mjpeg`, 640 x 480, at most 10 | 9.3 | 10.5 KB | 788 kbit/s | (every JPEG is whole) | 178 KB |
 | `camera`, 160 x 120 at 5 | 4.4 | 30.7 KB | 1.07 Mbit/s | 66 of 67 | 150 KB |
+| `camera-raw`, 160 x 120, at most 5 | 3.9 to 4.1 | 38.4 KB | 1.2 to 1.3 Mbit/s | (every picture is whole) | 174 KB |
 
 Through the pipeline nearly every picture was a key picture: more than 30 of the 80 squares counted as changed in each one, although the scene stood still. The threshold of 3 is too low for this sensor, or the lamp's flicker changes the brightness from picture to picture; neither has been looked into. A higher `video.threshold` is the first thing to try.
+
+These three rows were measured before the sensor's clock for uncompressed pictures was changed (the paragraph on sizes above). The rates are set by the Wi-Fi and by `video.fps`, not by the sensor, so they should hold; they have not been measured again. With `video.fps` 10 the raw stream gave 4.8 pictures a second at 160 x 120: the limit is elsewhere and has not been found.
 
 Free heap with the pipeline set up and nobody watching: 172 KB (175 KB with the board's own pattern). The video task had 3.6 KB of its 6 KB stack left at the lowest.
