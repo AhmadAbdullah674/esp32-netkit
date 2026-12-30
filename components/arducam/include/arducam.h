@@ -28,7 +28,8 @@
  *         printf("camera: %s\n", arducam_last_error());
  *         return;
  *     }
- *     if (arducam_capture(cam, 2000, &bytes)) {
+ *     if (arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240) &&
+ *         arducam_capture(cam, 2000, &bytes)) {
  *         while (bytes > 0) {
  *             size_t n = bytes < sizeof(buf) ? bytes : sizeof(buf);
  *             arducam_fifo_read(cam, buf, n);          // the next n bytes
@@ -37,9 +38,10 @@
  *     }
  *     arducam_close(cam);
  *
- * This version covers bring-up: the two buses, the identity of both
- * chips, one capture and reading the FIFO. Picture size, format and
- * exposure settings are not written yet.
+ * This version covers the two buses, the identity of both chips, picture
+ * size and format, one capture and reading the FIFO. Settings for
+ * exposure and white balance are not written yet; the sensor controls
+ * both by itself.
  *
  * A camera is used by one task. One camera can be open at a time.
  * A call that returns false, NULL or a negative number leaves the reason
@@ -179,6 +181,27 @@ bool arducam_reset(arducam_t *cam);
 int arducam_vsync_count(arducam_t *cam, uint32_t ms);
 
 /* ---- Pictures ---------------------------------------------------------- */
+
+typedef enum {
+    ARDUCAM_FORMAT_YUYV,    /* width * height * 2 bytes: Y0 U Y1 V for each pair of pixels */
+    ARDUCAM_FORMAT_JPEG,    /* a complete JPEG file; its length differs from picture to picture */
+} arducam_format_t;
+
+/*
+ * Reset the sensor and set it up for pictures of this size and format.
+ * The size must have the shape 4:3, with a width divisible by 4, from
+ * 64 x 48 to 1600 x 1200. Smaller pictures are the whole view scaled
+ * down, not a cut-out. Takes about 0.3 s. The first pictures afterwards
+ * are too dark or too bright, until the sensor has found the exposure.
+ * False if the size is not allowed or the sensor did not answer.
+ */
+bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height);
+
+/*
+ * Replace the picture by eight vertical colour bars made in the sensor,
+ * or return to the real picture. Call it after arducam_set_mode().
+ */
+bool arducam_test_pattern(arducam_t *cam, bool on);
 
 /*
  * Take one picture into the FIFO and wait until it is complete. *bytes

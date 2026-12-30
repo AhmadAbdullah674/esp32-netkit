@@ -5,9 +5,9 @@
  * 14_camera_probe - is the Arducam Mini 2MP Plus wired correctly?
  *
  * Checks the camera step by step and says what to look at when a step
- * fails: the I2C bus, the sensor, the SPI bus, the ArduChip, one picture
- * into the FIFO, reading the FIFO, and the fastest clocks that work
- * without an error. Needs no Wi-Fi.
+ * fails: the I2C bus, the sensor, the SPI bus, the ArduChip, a picture
+ * of colour bars as YUYV, a real picture as JPEG, reading the FIFO, and
+ * the fastest clocks that work without an error. Needs no Wi-Fi.
  *
  *   ./run.sh 14_camera_probe
  *
@@ -102,23 +102,105 @@ static bool check_spi(arducam_t *cam)
     return false;
 }
 
-static bool check_picture(arducam_t *cam, uint32_t *bytes)
+/* How many pictures a second the sensor sends, counted over one second. */
+static void report_rate(arducam_t *cam, const char *step)
 {
-    if (!arducam_reset(cam)) {
-        result(false, "reset", "%s", arducam_last_error());
-        return false;
-    }
-    int vsync = arducam_vsync_count(cam, 500);
-    result(vsync > 0, "sensor clock", "%d picture start(s) seen in 0.5 s%s", vsync,
+    int vsync = arducam_vsync_count(cam, 1000);
+    result(vsync > 0, step, "%d picture start(s) seen in 1 s%s", vsync,
            vsync > 0 ? "" : " - the sensor is not running");
+}
 
+static bool take(arducam_t *cam, const char *step, uint32_t *bytes)
+{
     uint64_t start = osal_time_ms();
     if (!arducam_capture(cam, 3000, bytes)) {
-        result(false, "capture", "%s", arducam_last_error());
+        result(false, step, "%s", arducam_last_error());
         return false;
     }
-    result(true, "capture", "%u bytes in the FIFO after %u ms",
+    printf("     %-16s %u bytes in the FIFO after %u ms\n", step,
            (unsigned)*bytes, (unsigned)(osal_time_ms() - start));
+    return true;
+}
+
+/* Colour bars as 160 x 120 YUYV: the length is known, and the bytes show
+ * the order in which the ArduChip hands out Y, U and V. */
+static void check_yuyv(arducam_t *cam)
+{
+    enum { W = 160, H = 120, LINE = W * 2 };
+    uint8_t *line = (uint8_t *)s_buf;
+    uint32_t bytes = 0;
+    if (!arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, W, H) || !arducam_test_pattern(cam, true)) {
+        result(false, "YUYV set-up", "%s", arducam_last_error());
+        return;
+    }
+    osal_sleep_ms(300);
+    report_rate(cam, "YUYV rate");
+    if (!take(cam, "YUYV capture", &bytes)) {
+        return;
+    }
+    result(bytes == W * H * 2, "YUYV length", "%u bytes, %d expected for %d x %d",
+           (unsigned)bytes, W * H * 2, W, H);
+    for (int y = 0; y <= H / 2; y++) {
+        if (!arducam_fifo_read(cam, line, LINE)) {
+            result(false, "YUYV read", "%s", arducam_last_error());
+            return;
+        }
+        if (y == 0 || y == H / 2) {
+            printf("     line %3d, 4 bytes in the middle of each of 8 bars:\n     ", y);
+            for (int bar = 0; bar < 8; bar++) {
+                const uint8_t *px = line + (bar * (W / 8) + W / 16) * 2;
+                printf(" %02X%02X%02X%02X", px[0], px[1], px[2], px[3]);
+            }
+            printf("\n     first 8 bytes:   ");
+            for (int i = 0; i < 8; i++) {
+                printf(" %02X", line[i]);
+            }
+            printf("\n");
+        }
+    }
+}
+
+/* A real picture as 320 x 240 JPEG: it must start with FF D8 and hold the
+ * end mark FF D9. Leaves the picture in the FIFO. */
+static bool check_jpeg(arducam_t *cam, uint32_t *bytes)
+{
+    uint8_t *buf = (uint8_t *)s_buf;
+    if (!arducam_set_mode(cam, ARDUCAM_FORMAT_JPEG, 320, 240)) {
+        result(false, "JPEG set-up", "%s", arducam_last_error());
+        return false;
+    }
+    osal_sleep_ms(300);
+    report_rate(cam, "JPEG rate");
+    if (!take(cam, "JPEG capture", bytes)) {
+        return false;
+    }
+    long start = -1, end = -1;
+    uint8_t last = 0;
+    for (uint32_t at = 0; at < *bytes; at += SAMPLE) {
+        size_t n = *bytes - at < SAMPLE ? *bytes - at : SAMPLE;
+        if (!arducam_fifo_read(cam, buf, (n + 3) & ~(size_t)3)) {
+            result(false, "JPEG read", "%s", arducam_last_error());
+            return false;
+        }
+        if (at == 0) {
+            printf("     first bytes:    ");
+            for (int i = 0; i < 16; i++) {
+                printf(" %02X", buf[i]);
+            }
+            printf("\n");
+        }
+        for (size_t i = 0; i < n; i++) {
+            if (last == 0xFF && buf[i] == 0xD8 && start < 0) {
+                start = (long)(at + i) - 1;
+            }
+            if (last == 0xFF && buf[i] == 0xD9) {
+                end = (long)(at + i) + 1;
+            }
+            last = buf[i];
+        }
+    }
+    result(start == 0 && end > 0, "JPEG marks", "start mark at byte %ld, end mark ends at byte %ld of %u",
+           start, end, (unsigned)*bytes);
     return true;
 }
 
@@ -149,11 +231,6 @@ static bool check_fifo(arducam_t *cam, size_t len)
         result(false, "FIFO read", "%s", arducam_last_error());
         return false;
     }
-    printf("     first bytes:    ");
-    for (int i = 0; i < 16; i++) {
-        printf(" %02X", ref[i]);
-    }
-    printf("\n");
     bool flat = true;
     for (size_t i = 1; i < len; i++) {
         flat = flat && ref[i] == ref[0];
@@ -231,10 +308,17 @@ void app_main(void)
     bool spi_ok = check_spi(cam);
     uint32_t bytes = 0;
     size_t len = 0;
-    if (spi_ok && i2c_ok && check_picture(cam, &bytes)) {
-        len = bytes < SAMPLE ? (bytes & ~(size_t)3) : SAMPLE;
-        if (!check_fifo(cam, len)) {
-            len = 0;        /* nothing to compare the clocks with */
+    if (spi_ok && i2c_ok) {
+        if (!arducam_reset(cam)) {
+            result(false, "reset", "%s", arducam_last_error());
+        } else {
+            check_yuyv(cam);
+            if (check_jpeg(cam, &bytes)) {
+                len = bytes < SAMPLE ? (bytes & ~(size_t)3) : SAMPLE;
+                if (!check_fifo(cam, len)) {
+                    len = 0;        /* nothing to compare the clocks with */
+                }
+            }
         }
     }
 

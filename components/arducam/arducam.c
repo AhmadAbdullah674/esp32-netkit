@@ -25,6 +25,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "osal.h"
+#include "ov2640_tables.h"
 #include "sdkconfig.h"
 
 /* The most bytes in one SPI transfer. A longer FIFO read is sent as
@@ -49,7 +50,19 @@
 
 /* OV2640 registers used here. */
 #define OV_BANK_SELECT      0xFF
-#define OV_COM7             0x12            /* sensor bank; bit 7 resets */
+#define OV_COM7             0x12            /* sensor bank; bit 7 resets, bit 1 colour bars */
+#define OV_COM7_RESET       0x80
+#define OV_COM7_BARS        0x02
+#define OV_CLKRC            0x11            /* sensor bank; divides the sensor's clock */
+#define OV_R_BYPASS         0x05            /* DSP bank; 1 takes the DSP out of the path */
+#define OV_R_DVP_SP         0xD3            /* DSP bank; divides the pixel clock */
+
+/* The sensor's clock is not divided: the ArduChip stores pixels as fast
+ * as the sensor sends them, so the picture rate is the highest there is. */
+#define SENSOR_CLKRC        0x00
+
+/* The ArduChip's timing register: the level of VSYNC that this sensor uses. */
+#define TIMING_VSYNC        0x02
 #define OV_MIDH             0x1C
 #define OV_MIDL             0x1D
 #define OV_PIDH             0x0A
@@ -508,7 +521,7 @@ bool arducam_reset(arducam_t *cam)
     }
     osal_sleep_ms(100);
     cam->bank = -1;
-    if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, 0x80)) {
+    if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, OV_COM7_RESET)) {
         return false;
     }
     /* The reset also returns the bank register to its default. */
@@ -534,6 +547,111 @@ int arducam_vsync_count(arducam_t *cam, uint32_t ms)
         was_high = high;
     }
     return count;
+}
+
+/* ---- Sensor set-up ------------------------------------------------------ */
+
+static bool sensor_table(arducam_t *cam, const uint8_t (*table)[2], int len)
+{
+    for (int i = 0; i < len; i++) {
+        if (!sensor_raw_write(cam, table[i][0], table[i][1])) {
+            return false;
+        }
+        if (table[i][0] == OV_BANK_SELECT) {
+            cam->bank = table[i][1];
+        }
+    }
+    return true;
+}
+
+bool arducam_set_mode(arducam_t *cam, arducam_format_t format, int width, int height)
+{
+    if (format != ARDUCAM_FORMAT_YUYV && format != ARDUCAM_FORMAT_JPEG) {
+        set_error("there is no picture format %d", (int)format);
+        return false;
+    }
+    if (width < 64 || width > 1600 || width % 4 != 0 || width * 3 != height * 4) {
+        set_error("%d x %d is not allowed: 4:3 with a width divisible by 4, from 64 x 48 to 1600 x 1200",
+                  width, height);
+        return false;
+    }
+
+    /* The smallest read-out of the sensor that still covers the picture:
+     * the fewer pixels it reads, the more pictures a second it sends. */
+    const uint8_t (*mode)[2];
+    int mode_len, max_x, max_y;
+    uint8_t pclk = 8;
+    if (width <= 400 && height <= 296) {
+        mode = ov2640_to_cif;
+        mode_len = TABLE_LEN(ov2640_to_cif);
+        max_x = 400;
+        max_y = 296;
+    } else if (width <= 800) {
+        mode = ov2640_to_svga;
+        mode_len = TABLE_LEN(ov2640_to_svga);
+        max_x = 800;
+        max_y = 600;
+    } else {
+        mode = ov2640_to_uxga;
+        mode_len = TABLE_LEN(ov2640_to_uxga);
+        max_x = 1600;
+        max_y = 1200;
+        pclk = 12;
+    }
+    if (format != ARDUCAM_FORMAT_JPEG) {
+        pclk |= 0x80;           /* the DSP chooses the pixel clock */
+    }
+
+    /* The DSP scales the read-out down to the picture. Its registers
+     * count in units of 4 pixels. */
+    int mx = max_x / 4, my = max_y / 4, w = width / 4, h = height / 4;
+    const uint8_t window[][2] = {
+        {0xFF, 0x00},
+        {0x51, (uint8_t)mx},
+        {0x52, (uint8_t)my},
+        {0x53, 0x00},
+        {0x54, 0x00},
+        {0x55, (uint8_t)(((my >> 1) & 0x80) | ((mx >> 5) & 0x08))},
+        {0x57, (uint8_t)((mx >> 2) & 0x80)},
+        {0x5A, (uint8_t)w},
+        {0x5B, (uint8_t)h},
+        {0x5C, (uint8_t)(((h >> 6) & 0x04) | ((w >> 8) & 0x03))},
+    };
+
+    cam->bank = -1;
+    if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, OV_COM7_RESET)) {
+        return false;
+    }
+    cam->bank = -1;
+    osal_sleep_ms(50);
+    if (!sensor_table(cam, ov2640_base, TABLE_LEN(ov2640_base)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_BYPASS, 0x01) ||
+        !sensor_table(cam, mode, mode_len) ||
+        !sensor_table(cam, window, TABLE_LEN(window)) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_CLKRC, SENSOR_CLKRC) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_DVP_SP, pclk) ||
+        !arducam_sensor_write(cam, ARDUCAM_BANK_DSP, OV_R_BYPASS, 0x00)) {
+        return false;
+    }
+    osal_sleep_ms(10);
+    bool ok = format == ARDUCAM_FORMAT_JPEG
+        ? sensor_table(cam, ov2640_jpeg, TABLE_LEN(ov2640_jpeg))
+        : sensor_table(cam, ov2640_yuv422, TABLE_LEN(ov2640_yuv422));
+    if (!ok) {
+        return false;
+    }
+    osal_sleep_ms(10);
+    return arducam_chip_write(cam, ARDUCAM_REG_TIMING, TIMING_VSYNC);
+}
+
+bool arducam_test_pattern(arducam_t *cam, bool on)
+{
+    uint8_t com7;
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_COM7, &com7)) {
+        return false;
+    }
+    com7 = on ? (uint8_t)(com7 | OV_COM7_BARS) : (uint8_t)(com7 & ~OV_COM7_BARS);
+    return arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, com7);
 }
 
 /* ---- Pictures ----------------------------------------------------------- */
