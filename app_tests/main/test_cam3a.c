@@ -220,3 +220,138 @@ TEST_CASE("cam3a: its state stays small", "[cam3a]")
     /* The header promises 80 bytes. */
     TEST_ASSERT_TRUE(sizeof(cam3a_t) <= 80);
 }
+
+/* ---- Exposure in whole flickers ----------------------------------------- */
+
+/* One flicker of a 60 Hz lamp at half the clock of an OV2640, if it reads
+ * 21168 lines a second: 88.2 lines. The frame is 354 lines long. */
+#define FLICKER_X16 1411
+#define LONGEST     353
+
+/* A model of a sensor that sets its gain by itself: the picture's
+ * brightness is scene * lines * gain, the gain goes where the brightness
+ * is BRIGHT if its limits allow, in sixteenths. Returns what the sensor
+ * thinks of the picture: -1 too dark, 1 too bright, 0 right. */
+#define BRIGHT      100000u
+
+static int sensor_gain(unsigned scene, unsigned lines, unsigned gain_max_x16, unsigned *gain_x16)
+{
+    uint64_t at_one = (uint64_t)scene * lines;
+    uint64_t g = at_one > 0 ? ((uint64_t)BRIGHT * 16u + at_one / 2) / at_one : gain_max_x16;
+    g = g < 16 ? 16 : g > gain_max_x16 ? gain_max_x16 : g;
+    uint64_t brightness = at_one * g / 16u;
+    *gain_x16 = (unsigned)g;
+    return brightness * 10u > (uint64_t)BRIGHT * 11u ? 1 : brightness * 10u < (uint64_t)BRIGHT * 9u ? -1 : 0;
+}
+
+/* Run the loop for `pictures`. Returns how often the exposure changed. */
+static int run_ae(cam3a_ae_t *ae, unsigned scene, unsigned gain_max_x16, int pictures, int *light)
+{
+    int changes = 0;
+    for (int i = 0; i < pictures; i++) {
+        unsigned gain;
+        *light = sensor_gain(scene, ae->lines, gain_max_x16, &gain);
+        changes += cam3a_ae_step(ae, gain, gain_max_x16, *light) ? 1 : 0;
+    }
+    return changes;
+}
+
+TEST_CASE("cam3a: the exposure starts at the most whole flickers that fit", "[cam3a]")
+{
+    cam3a_ae_t ae;
+    cam3a_ae_init(&ae, FLICKER_X16, LONGEST);
+    TEST_ASSERT_EQUAL(4, ae.flickers);
+    TEST_ASSERT_EQUAL(353, ae.lines);
+    /* A sensor that reads 20160 lines a second: 84 lines, frame of 337. */
+    cam3a_ae_init(&ae, 1344, 336);
+    TEST_ASSERT_EQUAL(4, ae.flickers);
+    TEST_ASSERT_EQUAL(336, ae.lines);
+    /* One flicker is longer than the frame: the whole frame, and no more. */
+    cam3a_ae_init(&ae, 6000, 335);
+    TEST_ASSERT_EQUAL(0, ae.flickers);
+    TEST_ASSERT_EQUAL(335, ae.lines);
+}
+
+TEST_CASE("cam3a: in a dim room the exposure stays at four flickers", "[cam3a]")
+{
+    cam3a_ae_t ae;
+    int light;
+    cam3a_ae_init(&ae, FLICKER_X16, LONGEST);
+    /* The gain settles at 2.8, as measured in one room at half the clock. */
+    TEST_ASSERT_EQUAL(0, run_ae(&ae, BRIGHT * 10u / (353u * 28u), 8 * 16, 100, &light));
+    TEST_ASSERT_EQUAL(4, ae.flickers);
+    TEST_ASSERT_EQUAL(0, light);
+}
+
+TEST_CASE("cam3a: brighter light shortens the exposure in whole flickers, then below one", "[cam3a]")
+{
+    cam3a_ae_t ae;
+    int light;
+    cam3a_ae_init(&ae, FLICKER_X16, LONGEST);
+    /* Right at 200 lines with a gain of 1: two flickers (176) and a little gain. */
+    run_ae(&ae, BRIGHT / 200u, 8 * 16, 60, &light);
+    TEST_ASSERT_EQUAL(2, ae.flickers);
+    TEST_ASSERT_EQUAL(176, ae.lines);
+    TEST_ASSERT_EQUAL(0, light);
+    /* Daylight, right at 30 lines: a quarter of a flicker. */
+    run_ae(&ae, BRIGHT / 30u, 8 * 16, 60, &light);
+    TEST_ASSERT_EQUAL(0, ae.flickers);
+    TEST_ASSERT_EQUAL(22, ae.lines);
+    TEST_ASSERT_EQUAL(0, light);
+    /* The room again: back to four flickers, one step at a time. */
+    run_ae(&ae, BRIGHT * 10u / (353u * 28u), 8 * 16, 100, &light);
+    TEST_ASSERT_EQUAL(4, ae.flickers);
+    TEST_ASSERT_EQUAL(353, ae.lines);
+}
+
+TEST_CASE("cam3a: the exposure moves only after four pictures asked for the same", "[cam3a]")
+{
+    cam3a_ae_t ae;
+    cam3a_ae_init(&ae, FLICKER_X16, LONGEST);
+    for (int i = 0; i < CAM3A_AE_PICTURES - 1; i++) {
+        TEST_ASSERT_FALSE(cam3a_ae_step(&ae, 16, 8 * 16, 1));
+    }
+    TEST_ASSERT_FALSE(cam3a_ae_step(&ae, 16, 8 * 16, 0));      /* one picture that is right */
+    for (int i = 0; i < CAM3A_AE_PICTURES - 1; i++) {
+        TEST_ASSERT_FALSE(cam3a_ae_step(&ae, 16, 8 * 16, 1));
+    }
+    TEST_ASSERT_TRUE(cam3a_ae_step(&ae, 16, 8 * 16, 1));
+    TEST_ASSERT_EQUAL(3, ae.flickers);
+    TEST_ASSERT_EQUAL(265, ae.lines);
+}
+
+TEST_CASE("cam3a: the exposure stands still in every light, with every gain limit", "[cam3a]")
+{
+    static const unsigned GAIN_MAX[] = { 2, 4, 8, 32 };
+    /* 60 Hz and 50 Hz lamps at half the clock, and 60 Hz at the full one. */
+    static const unsigned FLICKER[] = { FLICKER_X16, 1693, 2822 };
+    for (int m = 0; m < 12; m++) {
+        /* From far too dark to far too bright, in steps of a fiftieth: a
+         * coarser scan once jumped over a light in which a gain limit of 2
+         * made the exposure go to and fro. */
+        for (unsigned scene = 4; scene < 400000u; scene += scene / 50u + 1u) {
+            cam3a_ae_t ae;
+            int light;
+            unsigned gain;
+            cam3a_ae_init(&ae, FLICKER[m / 4], LONGEST);
+            unsigned fit = (LONGEST * 16u + 8u) / FLICKER[m / 4], gain_max = GAIN_MAX[m % 4] * 16;
+            run_ae(&ae, scene, gain_max, 80, &light);
+            if (run_ae(&ae, scene, gain_max, 80, &light) != 0) {
+                TEST_FAIL_MESSAGE("the exposure does not stand still");
+            }
+            light = sensor_gain(scene, ae.lines, gain_max, &gain);
+            /* Still too dark only at the longest exposure, still too
+             * bright only at the shortest. */
+            if (light < 0) {
+                TEST_ASSERT_EQUAL(fit, ae.flickers);
+            }
+            if (light > 0) {
+                TEST_ASSERT_EQUAL(0, ae.flickers);
+                TEST_ASSERT_TRUE(ae.lines <= 1);
+            }
+            if (ae.flickers > 0) {
+                TEST_ASSERT_EQUAL((ae.flickers * FLICKER[m / 4] + 8) / 16, ae.lines);
+            }
+        }
+    }
+}

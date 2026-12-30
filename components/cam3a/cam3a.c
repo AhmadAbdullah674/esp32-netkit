@@ -307,3 +307,82 @@ cam3a_state_t cam3a_state(const cam3a_t *wb)
 {
     return (cam3a_state_t)wb->state;
 }
+
+/* ---- Exposure in whole flickers of the lamps ---------------------------- */
+
+/* A longer exposure is chosen whenever the gain is expected to stay at
+ * 1.25 or above afterwards: the longest exposure gives the lowest gain,
+ * and with it the least noise. A shorter one is chosen only at a gain of
+ * 1.0 with a picture that is too bright, so the two can never take turns. */
+#define AE_GAIN_AFTER_X16   20
+/* One flicker is halved at most this often: down to one line for a
+ * flicker of up to 256 lines. */
+#define AE_HALVINGS_MAX     8
+
+static unsigned ae_lines(const cam3a_ae_t *ae, unsigned flickers, unsigned halvings)
+{
+    /* A halved flicker is rounded up: no step is then more than twice the
+     * next one, which a gain limit of 2 can still bridge. */
+    unsigned one = (ae->flicker_x16 + 8u) / 16u;
+    unsigned lines = flickers > 0 ? (flickers * ae->flicker_x16 + 8u) / 16u
+                                  : (one + (1u << halvings) - 1u) >> halvings;
+    lines = lines > ae->max_lines ? ae->max_lines : lines;
+    return lines > 0 ? lines : 1;
+}
+
+void cam3a_ae_init(cam3a_ae_t *ae, unsigned flicker_x16, unsigned max_lines)
+{
+    memset(ae, 0, sizeof(*ae));
+    ae->flicker_x16 = (uint16_t)(flicker_x16 > 0 ? flicker_x16 : 16);
+    ae->max_lines = (uint16_t)(max_lines > 0 ? max_lines : 1);
+    /* Whole flickers that fit; none if one flicker is longer than a frame. */
+    unsigned fit = ((unsigned)ae->max_lines * 16u + 8u) / ae->flicker_x16;
+    ae->flickers = (uint8_t)(fit > 255 ? 255 : fit);
+    ae->lines = (uint16_t)ae_lines(ae, ae->flickers, 0);
+}
+
+bool cam3a_ae_step(cam3a_ae_t *ae, unsigned gain_x16, unsigned gain_max_x16, int light)
+{
+    unsigned fit = ((unsigned)ae->max_lines * 16u + 8u) / ae->flicker_x16;
+    /* The next longer and the next shorter exposure, if there is one. */
+    unsigned up_f = ae->flickers, up_h = ae->halvings, down_f = ae->flickers, down_h = ae->halvings;
+    if (ae->halvings > 0) {
+        up_h--;
+        if (up_h == 0 && fit > 0) {
+            up_f = 1;
+        }
+    } else if (ae->flickers < fit && ae->flickers < 255) {
+        up_f++;
+    }
+    if (ae->flickers > 1) {
+        down_f--;
+    } else if (ae->halvings < AE_HALVINGS_MAX) {
+        down_f = 0;
+        down_h++;
+    }
+    unsigned up = ae_lines(ae, up_f, up_h), down = ae_lines(ae, down_f, down_h);
+
+    /* Longer: the gain would still be above 1 afterwards, or the gain is
+     * at its limit and the picture is still too dark. */
+    bool more = up > ae->lines &&
+                (gain_x16 * ae->lines >= AE_GAIN_AFTER_X16 * up ||
+                 (gain_x16 * 16u >= gain_max_x16 * 15u && light < 0));
+    /* Shorter: the gain cannot fall any further and the picture is too bright. */
+    bool less = down < ae->lines && gain_x16 <= 16 && light > 0;
+
+    ae->more = (uint8_t)(more ? ae->more + 1 : 0);
+    ae->less = (uint8_t)(less ? ae->less + 1 : 0);
+    if (ae->more >= CAM3A_AE_PICTURES) {
+        ae->flickers = (uint8_t)up_f;
+        ae->halvings = (uint8_t)up_h;
+        ae->lines = (uint16_t)up;
+    } else if (ae->less >= CAM3A_AE_PICTURES) {
+        ae->flickers = (uint8_t)down_f;
+        ae->halvings = (uint8_t)down_h;
+        ae->lines = (uint16_t)down;
+    } else {
+        return false;
+    }
+    ae->more = ae->less = 0;
+    return true;
+}

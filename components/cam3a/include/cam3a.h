@@ -2,7 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 /*
- * cam3a - white balance for a camera, worked out from its pictures.
+ * cam3a - white balance for a camera, worked out from its pictures, and
+ * an exposure that lasts whole flickers of the lamps (at the end of this
+ * file).
  *
  * A sensor that balances colours by itself usually assumes that the scene
  * averages to grey. A large coloured object breaks that: with two red
@@ -128,6 +130,62 @@ void cam3a_get_stats(const cam3a_t *wb, cam3a_stats_t *stats);
 
 /* CAM3A_SEARCH, CAM3A_TRACK or CAM3A_HOLD. */
 cam3a_state_t cam3a_state(const cam3a_t *wb);
+
+/* ---- Exposure in whole flickers of the lamps ---------------------------- */
+
+/*
+ * Lamps on mains power flicker at twice the mains frequency. A sensor
+ * that reads one row after the other shows that as moving bands, unless
+ * the exposure lasts a whole number of flickers. For a sensor that sets
+ * its gain by itself but whose exposure the caller sets, this chooses the
+ * exposure: as many whole flickers as keep the gain low, fewer when the
+ * scene is bright, and a half, a quarter and so on of one flicker when
+ * even one is too long (daylight, where nothing flickers).
+ *
+ * It needs no pixels: only the gain the sensor has arrived at and whether
+ * the sensor finds its picture too dark or too bright. The exposure moves
+ * one step at a time, and only after CAM3A_AE_PICTURES pictures in a row
+ * asked for the same, so that the sensor's gain has settled in between.
+ *
+ * Typical use, for every picture:
+ *
+ *     if (cam3a_ae_step(&ae, gain_x16, gain_max_x16, light))
+ *         write ae.lines to the sensor as its exposure;
+ *
+ * The rules were tried on a computer against a model of a sensor's gain
+ * control, not on a camera.
+ */
+
+/* Pictures in a row that must ask for the same step. */
+#define CAM3A_AE_PICTURES   4
+
+/* All state. Set it up with cam3a_ae_init(); read `lines` and `flickers`,
+ * and do not change the fields. */
+typedef struct {
+    uint16_t flicker_x16;   /* lines of the sensor in one flicker, times 16 */
+    uint16_t max_lines;     /* the longest exposure the sensor's frame allows */
+    uint16_t lines;         /* the exposure to use, in lines */
+    uint8_t flickers;       /* whole flickers it lasts; 0: less than one */
+    uint8_t halvings;       /* then: how often one flicker was halved */
+    uint8_t more, less;     /* pictures in a row that asked for a longer, a shorter exposure */
+} cam3a_ae_t;
+
+/*
+ * Start with the longest exposure of whole flickers that fits, which is
+ * right for a room. flicker_x16: the sensor's lines in one flicker (1/100
+ * or 1/120 s), times 16. max_lines: the longest exposure, usually the
+ * lines of a frame minus one.
+ */
+void cam3a_ae_init(cam3a_ae_t *ae, unsigned flicker_x16, unsigned max_lines);
+
+/*
+ * One picture was taken with ae->lines. gain_x16: the gain the sensor
+ * used, times 16. gain_max_x16: the highest gain it may use. light: below
+ * 0 if the sensor finds the picture too dark, above 0 if too bright, 0 if
+ * right. Returns true if the exposure changed: write ae->lines to the
+ * sensor. Returns false if it stays.
+ */
+bool cam3a_ae_step(cam3a_ae_t *ae, unsigned gain_x16, unsigned gain_max_x16, int light);
 
 #ifdef __cplusplus
 }
