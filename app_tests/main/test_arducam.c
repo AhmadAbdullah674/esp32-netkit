@@ -90,18 +90,19 @@ TEST_CASE("arducam: limits that are not allowed are refused", "[arducam]")
     TEST_ASSERT_NOT_NULL_MESSAGE(cam, arducam_last_error());
 
     /* Before arducam_set_mode() nothing is sent, so this needs no camera. */
-    const arducam_tune_t good = { 1, 4, 2, ARDUCAM_AWB_OFFICE };
+    const arducam_tune_t good = { 1, 4, 2, ARDUCAM_AWB_OFFICE, 0 };
     TEST_ASSERT_TRUE_MESSAGE(arducam_set_tune(cam, &good), arducam_last_error());
 
     static const arducam_tune_t BAD[] = {
-        { 3, 8, 1, ARDUCAM_AWB_AUTO },          /* brightness */
-        { -3, 8, 1, ARDUCAM_AWB_AUTO },
-        { 0, 3, 1, ARDUCAM_AWB_AUTO },          /* gain: not a power of two */
-        { 0, 1, 1, ARDUCAM_AWB_AUTO },
-        { 0, 8, 0, ARDUCAM_AWB_AUTO },          /* slow */
-        { 0, 8, 3, ARDUCAM_AWB_AUTO },
-        { 0, 8, 8, ARDUCAM_AWB_AUTO },
-        { 0, 8, 1, ARDUCAM_AWB_SENSOR + 1 },    /* white balance */
+        { 3, 8, 1, ARDUCAM_AWB_AUTO, 0 },          /* brightness */
+        { -3, 8, 1, ARDUCAM_AWB_AUTO, 0 },
+        { 0, 3, 1, ARDUCAM_AWB_AUTO, 0 },          /* gain: not a power of two */
+        { 0, 1, 1, ARDUCAM_AWB_AUTO, 0 },
+        { 0, 8, 0, ARDUCAM_AWB_AUTO, 0 },          /* slow */
+        { 0, 8, 3, ARDUCAM_AWB_AUTO, 0 },
+        { 0, 8, 8, ARDUCAM_AWB_AUTO, 0 },
+        { 0, 8, 1, ARDUCAM_AWB_SENSOR + 1, 0 }, /* white balance */
+        { 0, 8, 1, ARDUCAM_AWB_AUTO, 5 },       /* warm */
     };
     for (int i = 0; i < (int)(sizeof(BAD) / sizeof(BAD[0])); i++) {
         TEST_ASSERT_FALSE(arducam_set_tune(cam, &BAD[i]));
@@ -124,7 +125,7 @@ TEST_CASE("arducam: the limits reach the sensor", "[arducam]")
     }
 
     /* Half the clock and a gain of at most 2, given before the set-up. */
-    arducam_tune_t tune = { 0, 2, 2, ARDUCAM_AWB_AUTO };
+    arducam_tune_t tune = { 0, 2, 2, ARDUCAM_AWB_AUTO, 0 };
     arducam_status_t st;
     TEST_ASSERT_TRUE_MESSAGE(arducam_set_tune(cam, &tune), arducam_last_error());
     TEST_ASSERT_TRUE_MESSAGE(arducam_set_mode(cam, ARDUCAM_FORMAT_YUYV, 160, 120), arducam_last_error());
