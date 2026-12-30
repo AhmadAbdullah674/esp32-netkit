@@ -2,7 +2,7 @@
 
 How `apps/camera_streamer/` makes a video stream on a chip without an encoder, and what is needed to connect a camera. To use the app, read [apps/camera_streamer/README.md](../apps/camera_streamer/README.md).
 
-**Status:** the pipeline runs on the board with frames from a test pattern or from a computer. The camera driver is not written; `frame_src_camera()` returns NULL. The sections on the camera below are a plan and have not been tried on hardware.
+**Status:** the pipeline runs on the board with frames from a test pattern or from a computer. The camera driver is not written; `frame_src_camera()` returns NULL. The sections on the camera below are a plan for a sensor on the parallel pins and have not been tried on hardware. Work has started with another camera, the Arducam Mini 2MP Plus, which stores each picture itself and is read over SPI: see [examples/14_camera_probe](../examples/14_camera_probe/README.md) for its wiring and the component `arducam`.
 
 ## Parts
 

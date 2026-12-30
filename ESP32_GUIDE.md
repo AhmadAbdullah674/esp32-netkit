@@ -17,7 +17,7 @@ esp32-netkit/
 │                      #   net_ws_h2 (several WebSockets on one connection),
 │                      #   video (frame_src, h264_ipcm, fmp4, video, stream_http),
 │                      #   and how to build the libraries nghttp2 and nanopb
-├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp, 13_ws_h2
+├── examples/          # 01_hello ... 08_http_server, 09_http2, 10_grpc, 11_protobuf, 12_cpp, 13_ws_h2, 14_camera_probe
 ├── apps/              # larger apps. camera_streamer: frames -> H.264 -> MP4 -> HTTP (see its README.md)
 ├── boards/            # chip, flash size and partition table of each board (docs/boards.md)
 ├── third_party/       # pinned external code fetched by setup.sh: littlefs, nghttp2, nanopb (git-ignored)

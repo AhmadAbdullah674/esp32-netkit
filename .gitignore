@@ -43,3 +43,6 @@ __pycache__/
 
 # Test certificates and their private keys (tools/make_certs.py); never commit
 certs
+
+# Index files written by an editor's clangd.
+.cache/

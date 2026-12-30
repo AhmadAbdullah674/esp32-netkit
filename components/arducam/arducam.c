@@ -1,0 +1,580 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * arducam - the Arducam Mini 2MP Plus on ESP-IDF's SPI and I2C drivers.
+ *
+ * SPI, as the ArduChip expects it: chip select low, one command byte,
+ * then data. The command is a register number, with bit 7 set for a
+ * write. Command 0x3C reads the FIFO for as long as chip select stays
+ * low.
+ *
+ * I2C: the OV2640 speaks SCCB, which is I2C with one-byte register
+ * numbers. A read is sent as two messages, register number and then the
+ * value, with a stop between them, as SCCB defines it.
+ */
+#include "arducam.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "driver/i2c_master.h"
+#include "driver/spi_master.h"
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "osal.h"
+#include "sdkconfig.h"
+
+/* The most bytes in one SPI transfer. A longer FIFO read is sent as
+ * several transfers with chip select held low. */
+#define SPI_CHUNK           4096
+
+/* Transfers up to this size wait for their end without an interrupt. */
+#define SPI_POLL_MAX        64
+
+/* How long one I2C message may take. */
+#define I2C_TIMEOUT_MS      100
+
+#define CMD_WRITE           0x80
+#define CMD_FIFO_BURST      0x3C
+
+#define FIFO_CLEAR          0x01
+#define FIFO_START          0x02
+#define FIFO_REWIND         0x10
+#define STATUS_VSYNC        0x01
+#define STATUS_DONE         0x08
+#define FIFO_BYTES          0x800000u       /* 8 MB */
+
+/* OV2640 registers used here. */
+#define OV_BANK_SELECT      0xFF
+#define OV_COM7             0x12            /* sensor bank; bit 7 resets */
+#define OV_MIDH             0x1C
+#define OV_MIDL             0x1D
+#define OV_PIDH             0x0A
+#define OV_PIDL             0x0B
+
+#if CONFIG_IDF_TARGET_ESP32
+#define CAM_SPI_HOST        SPI3_HOST       /* VSPI: 18, 19, 23 and 5 are its own pins */
+#else
+#define CAM_SPI_HOST        SPI2_HOST
+#endif
+
+struct arducam {
+    arducam_config_t cfg;
+    i2c_master_bus_handle_t i2c_bus;
+    i2c_master_dev_handle_t i2c_dev;
+    spi_device_handle_t spi_dev;
+    bool spi_bus_up;
+    uint32_t spi_hz;
+    int spi_mode;
+    int bank;               /* the selected register set, -1 if not known */
+    uint8_t test_and;       /* all answers of the last chip check, ANDed */
+    uint8_t test_or;        /* and ORed */
+};
+
+static char s_error[112] = "";
+
+static void set_error(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s_error, sizeof(s_error), fmt, ap);
+    va_end(ap);
+}
+
+const char *arducam_last_error(void)
+{
+    return s_error;
+}
+
+/* ---- SPI ---------------------------------------------------------------- */
+
+static bool spi_attach(arducam_t *cam, uint32_t hz, int mode)
+{
+    spi_device_interface_config_t dev = {
+        .command_bits = 8,
+        .mode = (uint8_t)mode,
+        .clock_speed_hz = (int)hz,
+        .spics_io_num = cam->cfg.pin_cs,
+        .queue_size = 1,
+    };
+    spi_device_handle_t handle;
+    esp_err_t err = spi_bus_add_device(CAM_SPI_HOST, &dev, &handle);
+    if (err != ESP_OK) {
+        set_error("SPI: %u Hz in mode %d was not accepted (%s)", (unsigned)hz, mode, esp_err_to_name(err));
+        return false;
+    }
+    cam->spi_dev = handle;
+    cam->spi_hz = hz;
+    cam->spi_mode = mode;
+    return true;
+}
+
+bool arducam_spi_set(arducam_t *cam, uint32_t hz, int mode)
+{
+    if (hz == 0 || mode < 0 || mode > 3) {
+        set_error("SPI: the clock must be above 0 and the mode 0 to 3");
+        return false;
+    }
+    uint32_t old_hz = cam->spi_hz;
+    int old_mode = cam->spi_mode;
+    if (cam->spi_dev != NULL) {
+        spi_bus_remove_device(cam->spi_dev);
+        cam->spi_dev = NULL;
+    }
+    if (spi_attach(cam, hz, mode)) {
+        return true;
+    }
+    /* Back to what worked before; the error text stays. */
+    char keep[sizeof(s_error)];
+    memcpy(keep, s_error, sizeof(keep));
+    spi_attach(cam, old_hz, old_mode);
+    memcpy(s_error, keep, sizeof(s_error));
+    return false;
+}
+
+uint32_t arducam_spi_hz(arducam_t *cam)
+{
+    int khz = 0;
+    if (cam->spi_dev == NULL || spi_device_get_actual_freq(cam->spi_dev, &khz) != ESP_OK) {
+        return 0;
+    }
+    return (uint32_t)khz * 1000u;
+}
+
+/* One command byte and one data byte. For a read, *value gets the answer. */
+static bool chip_xfer(arducam_t *cam, uint8_t cmd, uint8_t out, uint8_t *value)
+{
+    if (cam->spi_dev == NULL) {
+        set_error("SPI: not set up");
+        return false;
+    }
+    spi_transaction_t t = {
+        .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
+        .cmd = cmd,
+        .length = 8,
+        .tx_data = { out },
+    };
+    esp_err_t err = spi_device_polling_transmit(cam->spi_dev, &t);
+    if (err != ESP_OK) {
+        set_error("SPI: transfer failed (%s)", esp_err_to_name(err));
+        return false;
+    }
+    if (value != NULL) {
+        *value = t.rx_data[0];
+    }
+    return true;
+}
+
+bool arducam_chip_read(arducam_t *cam, uint8_t reg, uint8_t *value)
+{
+    return chip_xfer(cam, reg & (uint8_t)~CMD_WRITE, 0x00, value);
+}
+
+bool arducam_chip_write(arducam_t *cam, uint8_t reg, uint8_t value)
+{
+    return chip_xfer(cam, reg | CMD_WRITE, value, NULL);
+}
+
+bool arducam_fifo_read(arducam_t *cam, uint8_t *buf, size_t len)
+{
+    if (len == 0) {
+        return true;
+    }
+    if (cam->spi_dev == NULL) {
+        set_error("SPI: not set up");
+        return false;
+    }
+    /* Chip select can only be held between transfers while the bus is ours. */
+    esp_err_t err = spi_device_acquire_bus(cam->spi_dev, portMAX_DELAY);
+    if (err != ESP_OK) {
+        set_error("SPI: bus not free (%s)", esp_err_to_name(err));
+        return false;
+    }
+    bool first = true;
+    while (len > 0 && err == ESP_OK) {
+        size_t n = len < SPI_CHUNK ? len : SPI_CHUNK;
+        spi_transaction_ext_t t = {
+            .base = {
+                .flags = SPI_TRANS_VARIABLE_CMD | (len > n ? SPI_TRANS_CS_KEEP_ACTIVE : 0),
+                .cmd = CMD_FIFO_BURST,
+                .length = n * 8,
+                .rxlength = n * 8,
+                .rx_buffer = buf,
+            },
+            /* Only the first transfer of a read carries the command. */
+            .command_bits = first ? 8 : 0,
+        };
+        if (n <= SPI_POLL_MAX) {
+            err = spi_device_polling_transmit(cam->spi_dev, &t.base);
+        } else {
+            err = spi_device_transmit(cam->spi_dev, &t.base);
+        }
+        first = false;
+        buf += n;
+        len -= n;
+    }
+    spi_device_release_bus(cam->spi_dev);
+    if (err != ESP_OK) {
+        set_error("SPI: reading the FIFO failed (%s)", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+bool arducam_fifo_rewind(arducam_t *cam)
+{
+    return arducam_chip_write(cam, ARDUCAM_REG_FIFO, FIFO_REWIND);
+}
+
+/* ---- I2C ---------------------------------------------------------------- */
+
+static bool i2c_attach(arducam_t *cam, uint32_t hz)
+{
+    i2c_device_config_t dev = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = ARDUCAM_SENSOR_ADDR,
+        .scl_speed_hz = hz,
+    };
+    i2c_master_dev_handle_t handle;
+    esp_err_t err = i2c_master_bus_add_device(cam->i2c_bus, &dev, &handle);
+    if (err != ESP_OK) {
+        set_error("I2C: %u Hz was not accepted (%s)", (unsigned)hz, esp_err_to_name(err));
+        return false;
+    }
+    cam->i2c_dev = handle;
+    cam->cfg.i2c_hz = hz;
+    return true;
+}
+
+bool arducam_i2c_set(arducam_t *cam, uint32_t hz)
+{
+    if (hz == 0) {
+        set_error("I2C: the clock must be above 0");
+        return false;
+    }
+    uint32_t old_hz = cam->cfg.i2c_hz;
+    if (cam->i2c_dev != NULL) {
+        i2c_master_bus_rm_device(cam->i2c_dev);
+        cam->i2c_dev = NULL;
+    }
+    if (i2c_attach(cam, hz)) {
+        return true;
+    }
+    char keep[sizeof(s_error)];
+    memcpy(keep, s_error, sizeof(keep));
+    i2c_attach(cam, old_hz);
+    memcpy(s_error, keep, sizeof(s_error));
+    return false;
+}
+
+int arducam_i2c_scan(arducam_t *cam, uint8_t *found, int max)
+{
+    int count = 0;
+    for (int addr = 0x08; addr <= 0x77; addr++) {
+        esp_err_t err = i2c_master_probe(cam->i2c_bus, (uint16_t)addr, 20);
+        if (err == ESP_OK) {
+            if (found != NULL && count < max) {
+                found[count] = (uint8_t)addr;
+            }
+            count++;
+        } else if (err != ESP_ERR_NOT_FOUND) {
+            set_error("I2C: the bus does not work (%s): a line is held low, or SDA and SCL have no pull-ups",
+                      esp_err_to_name(err));
+            return -1;
+        }
+    }
+    return count;
+}
+
+static bool sensor_raw_write(arducam_t *cam, uint8_t reg, uint8_t value)
+{
+    uint8_t msg[2] = { reg, value };
+    esp_err_t err = i2c_master_transmit(cam->i2c_dev, msg, sizeof(msg), I2C_TIMEOUT_MS);
+    if (err != ESP_OK) {
+        cam->bank = -1;
+        set_error("I2C: the sensor did not take register 0x%02X (%s)", reg, esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+static bool sensor_bank(arducam_t *cam, int bank)
+{
+    if (bank != ARDUCAM_BANK_DSP && bank != ARDUCAM_BANK_SENSOR) {
+        set_error("I2C: there is no register set %d", bank);
+        return false;
+    }
+    if (cam->i2c_dev == NULL) {
+        set_error("I2C: not set up");
+        return false;
+    }
+    if (cam->bank == bank) {
+        return true;
+    }
+    if (!sensor_raw_write(cam, OV_BANK_SELECT, (uint8_t)bank)) {
+        return false;
+    }
+    cam->bank = bank;
+    return true;
+}
+
+bool arducam_sensor_write(arducam_t *cam, int bank, uint8_t reg, uint8_t value)
+{
+    return sensor_bank(cam, bank) && sensor_raw_write(cam, reg, value);
+}
+
+bool arducam_sensor_read(arducam_t *cam, int bank, uint8_t reg, uint8_t *value)
+{
+    if (!sensor_bank(cam, bank)) {
+        return false;
+    }
+    esp_err_t err = i2c_master_transmit(cam->i2c_dev, &reg, 1, I2C_TIMEOUT_MS);
+    if (err == ESP_OK) {
+        err = i2c_master_receive(cam->i2c_dev, value, 1, I2C_TIMEOUT_MS);
+    }
+    if (err != ESP_OK) {
+        cam->bank = -1;
+        set_error("I2C: the sensor did not give register 0x%02X (%s)", reg, esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+/* ---- Open and close ----------------------------------------------------- */
+
+arducam_t *arducam_open(const arducam_config_t *config)
+{
+    if (config == NULL) {
+        set_error("no configuration given");
+        return NULL;
+    }
+    arducam_t *cam = calloc(1, sizeof(*cam));
+    if (cam == NULL) {
+        set_error("out of memory");
+        return NULL;
+    }
+    cam->cfg = *config;
+    cam->bank = -1;
+    if (cam->cfg.spi_hz == 0) {
+        cam->cfg.spi_hz = ARDUCAM_SPI_DEFAULT_HZ;
+    }
+    if (cam->cfg.i2c_hz == 0) {
+        cam->cfg.i2c_hz = ARDUCAM_I2C_DEFAULT_HZ;
+    }
+
+    i2c_master_bus_config_t i2c = {
+        /* A fixed port, so that a second open fails here and does not take
+         * the other port on the same pins. */
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = cam->cfg.pin_sda,
+        .scl_io_num = cam->cfg.pin_scl,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        /* Weak, about 45 kOhm. They help a board whose own pull-ups are
+         * missing to answer at 100 kHz, and do no harm otherwise. */
+        .flags.enable_internal_pullup = true,
+    };
+    esp_err_t err = i2c_new_master_bus(&i2c, &cam->i2c_bus);
+    if (err != ESP_OK) {
+        cam->i2c_bus = NULL;
+        set_error("I2C: SDA %d and SCL %d cannot be used (%s)",
+                  cam->cfg.pin_sda, cam->cfg.pin_scl, esp_err_to_name(err));
+        arducam_close(cam);
+        return NULL;
+    }
+    if (!i2c_attach(cam, cam->cfg.i2c_hz)) {
+        arducam_close(cam);
+        return NULL;
+    }
+
+    spi_bus_config_t spi = {
+        .mosi_io_num = cam->cfg.pin_mosi,
+        .miso_io_num = cam->cfg.pin_miso,
+        .sclk_io_num = cam->cfg.pin_sck,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = SPI_CHUNK,
+    };
+    err = spi_bus_initialize(CAM_SPI_HOST, &spi, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK) {
+        set_error("SPI: MOSI %d, MISO %d and SCK %d cannot be used (%s)",
+                  cam->cfg.pin_mosi, cam->cfg.pin_miso, cam->cfg.pin_sck, esp_err_to_name(err));
+        arducam_close(cam);
+        return NULL;
+    }
+    cam->spi_bus_up = true;
+    if (!spi_attach(cam, cam->cfg.spi_hz, 0)) {
+        arducam_close(cam);
+        return NULL;
+    }
+    return cam;
+}
+
+void arducam_close(arducam_t *cam)
+{
+    if (cam == NULL) {
+        return;
+    }
+    if (cam->spi_dev != NULL) {
+        spi_bus_remove_device(cam->spi_dev);
+    }
+    if (cam->spi_bus_up) {
+        spi_bus_free(CAM_SPI_HOST);
+    }
+    if (cam->i2c_dev != NULL) {
+        i2c_master_bus_rm_device(cam->i2c_dev);
+    }
+    if (cam->i2c_bus != NULL) {
+        i2c_del_master_bus(cam->i2c_bus);
+    }
+    free(cam);
+}
+
+/* ---- Checks ------------------------------------------------------------- */
+
+int arducam_chip_errors(arducam_t *cam, int rounds)
+{
+    int errors = 0;
+    cam->test_and = 0xFF;
+    cam->test_or = 0x00;
+    for (int i = 0; i < rounds; i++) {
+        /* 0x55 and 0xAA first, then values that change every bit. */
+        uint8_t want = i == 0 ? 0x55 : i == 1 ? 0xAA : (uint8_t)(i * 37 + 1);
+        uint8_t got = 0;
+        if (!arducam_chip_write(cam, ARDUCAM_REG_TEST, want) ||
+            !arducam_chip_read(cam, ARDUCAM_REG_TEST, &got)) {
+            return -1;
+        }
+        cam->test_and &= got;
+        cam->test_or |= got;
+        if (got != want) {
+            errors++;
+        }
+    }
+    return errors;
+}
+
+bool arducam_check_chip(arducam_t *cam, int rounds)
+{
+    int errors = arducam_chip_errors(cam, rounds);
+    if (errors < 0) {
+        return false;
+    }
+    if (errors == 0) {
+        return true;
+    }
+    if (cam->test_or == 0x00) {
+        set_error("SPI: every answer is 0x00: check the camera's power, then MISO, SCK and CS");
+    } else if (cam->test_and == 0xFF) {
+        set_error("SPI: every answer is 0xFF: check MISO, SCK and CS");
+    } else {
+        set_error("SPI: %d of %d answers wrong at %u Hz: MOSI or MISO swapped, wires too long, or clock too fast",
+                  errors, rounds, (unsigned)cam->spi_hz);
+    }
+    return false;
+}
+
+bool arducam_sensor_id(arducam_t *cam, arducam_id_t *id)
+{
+    uint8_t midh, midl, pidh, pidl;
+    if (!arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_MIDH, &midh) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_MIDL, &midl) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_PIDH, &pidh) ||
+        !arducam_sensor_read(cam, ARDUCAM_BANK_SENSOR, OV_PIDL, &pidl)) {
+        return false;
+    }
+    id->maker = (uint16_t)(midh << 8 | midl);
+    id->product = pidh;
+    id->version = pidl;
+    if (pidh != 0x26) {
+        set_error("the sensor answers but is not an OV2640 (maker 0x%04X, product 0x%02X%02X)",
+                  id->maker, pidh, pidl);
+        return false;
+    }
+    return true;
+}
+
+bool arducam_reset(arducam_t *cam)
+{
+    if (!arducam_chip_write(cam, ARDUCAM_REG_RESET, 0x80)) {
+        return false;
+    }
+    osal_sleep_ms(100);
+    if (!arducam_chip_write(cam, ARDUCAM_REG_RESET, 0x00)) {
+        return false;
+    }
+    osal_sleep_ms(100);
+    cam->bank = -1;
+    if (!arducam_sensor_write(cam, ARDUCAM_BANK_SENSOR, OV_COM7, 0x80)) {
+        return false;
+    }
+    /* The reset also returns the bank register to its default. */
+    cam->bank = -1;
+    osal_sleep_ms(100);
+    return true;
+}
+
+int arducam_vsync_count(arducam_t *cam, uint32_t ms)
+{
+    int count = 0;
+    bool was_high = true;       /* a level that is high from the start is not counted */
+    uint64_t end = osal_time_ms() + ms;
+    while (osal_time_ms() < end) {
+        uint8_t status;
+        if (!arducam_chip_read(cam, ARDUCAM_REG_STATUS, &status)) {
+            return -1;
+        }
+        bool high = (status & STATUS_VSYNC) != 0;
+        if (high && !was_high) {
+            count++;
+        }
+        was_high = high;
+    }
+    return count;
+}
+
+/* ---- Pictures ----------------------------------------------------------- */
+
+bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes)
+{
+    /* One picture for each start; clear the "done" flag of the last one. */
+    if (!arducam_chip_write(cam, ARDUCAM_REG_FRAMES, 0x00) ||
+        !arducam_chip_write(cam, ARDUCAM_REG_FIFO, FIFO_CLEAR) ||
+        !arducam_chip_write(cam, ARDUCAM_REG_FIFO, FIFO_START)) {
+        return false;
+    }
+    uint64_t end = osal_time_ms() + timeout_ms;
+    for (;;) {
+        uint8_t status;
+        if (!arducam_chip_read(cam, ARDUCAM_REG_STATUS, &status)) {
+            return false;
+        }
+        if ((status & STATUS_DONE) != 0) {
+            break;
+        }
+        if (osal_time_ms() >= end) {
+            set_error("no complete picture within %u ms: the sensor sends none, or the ArduChip does not see it",
+                      (unsigned)timeout_ms);
+            return false;
+        }
+        osal_sleep_ms(5);
+    }
+    uint8_t size[3];
+    for (int i = 0; i < 3; i++) {
+        if (!arducam_chip_read(cam, (uint8_t)(ARDUCAM_REG_FIFO_SIZE + i), &size[i])) {
+            return false;
+        }
+    }
+    uint32_t len = ((uint32_t)(size[2] & 0x7F) << 16) | ((uint32_t)size[1] << 8) | size[0];
+    if (bytes != NULL) {
+        *bytes = len;
+    }
+    if (len == 0 || len >= FIFO_BYTES) {
+        set_error("the picture in the FIFO has a length of %u bytes, which cannot be right", (unsigned)len);
+        return false;
+    }
+    return true;
+}

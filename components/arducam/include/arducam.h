@@ -1,0 +1,204 @@
+/* SPDX-FileCopyrightText: 2026 Ahmad Abdullah
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * arducam - driver for the Arducam Mini 2MP Plus camera board.
+ *
+ * The board has three parts:
+ *
+ *     OV2640 sensor --pixels--> ArduChip --> 8 MB frame memory (FIFO)
+ *          ^                       ^
+ *          | I2C (settings)        | SPI (commands, and the picture out)
+ *
+ * The ArduChip takes the picture from the sensor and stores it. This
+ * device only says "take one" and then reads the bytes out of the FIFO
+ * over SPI, as slowly as it likes and in pieces of any size. No whole
+ * picture is ever held in this device's memory.
+ *
+ * Typical use:
+ *
+ *     arducam_config_t cfg = {
+ *         .pin_cs = 5, .pin_mosi = 23, .pin_miso = 19, .pin_sck = 18,
+ *         .pin_sda = 21, .pin_scl = 22,
+ *     };
+ *     arducam_t *cam = arducam_open(&cfg);
+ *     arducam_id_t id;
+ *     uint32_t bytes;
+ *     if (cam == NULL || !arducam_check_chip(cam, 16) || !arducam_sensor_id(cam, &id)) {
+ *         printf("camera: %s\n", arducam_last_error());
+ *         return;
+ *     }
+ *     if (arducam_capture(cam, 2000, &bytes)) {
+ *         while (bytes > 0) {
+ *             size_t n = bytes < sizeof(buf) ? bytes : sizeof(buf);
+ *             arducam_fifo_read(cam, buf, n);          // the next n bytes
+ *             bytes -= n;
+ *         }
+ *     }
+ *     arducam_close(cam);
+ *
+ * This version covers bring-up: the two buses, the identity of both
+ * chips, one capture and reading the FIFO. Picture size, format and
+ * exposure settings are not written yet.
+ *
+ * A camera is used by one task. One camera can be open at a time.
+ * A call that returns false, NULL or a negative number leaves the reason
+ * in arducam_last_error().
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The fastest SPI clock the ArduChip is specified for. */
+#define ARDUCAM_SPI_MAX_HZ      8000000u
+
+/* Used when the configuration leaves the clocks at 0. */
+#define ARDUCAM_SPI_DEFAULT_HZ  4000000u
+#define ARDUCAM_I2C_DEFAULT_HZ  100000u
+
+/* The I2C address of the OV2640, without the read/write bit. */
+#define ARDUCAM_SENSOR_ADDR     0x30
+
+/* The OV2640 has two sets of registers. Register 0xFF selects one. */
+#define ARDUCAM_BANK_DSP        0
+#define ARDUCAM_BANK_SENSOR     1
+
+/* Registers of the ArduChip, for arducam_chip_read() and _write(). */
+#define ARDUCAM_REG_TEST        0x00    /* holds what is written to it */
+#define ARDUCAM_REG_FRAMES      0x01    /* pictures to take for one start, minus one */
+#define ARDUCAM_REG_TIMING      0x03    /* polarity of the sensor's signals */
+#define ARDUCAM_REG_FIFO        0x04    /* clear, start, rewind */
+#define ARDUCAM_REG_GPIO        0x06    /* sensor reset, standby, power */
+#define ARDUCAM_REG_RESET       0x07    /* bit 7 resets the ArduChip */
+#define ARDUCAM_REG_REVISION    0x40
+#define ARDUCAM_REG_STATUS      0x41    /* bit 0 VSYNC, bit 3 capture done */
+#define ARDUCAM_REG_FIFO_SIZE   0x42    /* three registers, lowest byte first */
+
+typedef struct {
+    int pin_cs, pin_mosi, pin_miso, pin_sck;    /* SPI, GPIO numbers */
+    int pin_sda, pin_scl;                       /* I2C, GPIO numbers */
+    uint32_t spi_hz;        /* 0: ARDUCAM_SPI_DEFAULT_HZ */
+    uint32_t i2c_hz;        /* 0: ARDUCAM_I2C_DEFAULT_HZ */
+} arducam_config_t;
+
+/* What the OV2640 says about itself. */
+typedef struct {
+    uint16_t maker;         /* 0x7FA2 for OmniVision */
+    uint8_t product;        /* 0x26 for the OV2640 */
+    uint8_t version;        /* 0x41 or 0x42 */
+} arducam_id_t;
+
+typedef struct arducam arducam_t;
+
+/* Why the last call failed, in plain words. */
+const char *arducam_last_error(void);
+
+/*
+ * Set up both buses. Nothing is sent to the camera yet, so this succeeds
+ * with no camera attached. Returns NULL if a pin is not usable, the buses
+ * are taken, or memory is short.
+ */
+arducam_t *arducam_open(const arducam_config_t *config);
+
+/* Release both buses and the memory. NULL is allowed. */
+void arducam_close(arducam_t *cam);
+
+/* ---- The buses --------------------------------------------------------- */
+
+/*
+ * Ask every I2C address from 0x08 to 0x77 whether a device is there.
+ * Writes up to `max` addresses to `found` and returns how many answered,
+ * which can be more than `max`. Returns -1 if the bus itself does not
+ * work: a line that stays low, or no pull-up resistors.
+ */
+int arducam_i2c_scan(arducam_t *cam, uint8_t *found, int max);
+
+/* Change the I2C clock. False if the bus does not accept it. */
+bool arducam_i2c_set(arducam_t *cam, uint32_t hz);
+
+/*
+ * Change the SPI clock and mode (0 to 3). The ArduChip is documented for
+ * mode 0 and at most ARDUCAM_SPI_MAX_HZ. False if the bus does not
+ * accept the values; the old ones then stay.
+ */
+bool arducam_spi_set(arducam_t *cam, uint32_t hz, int mode);
+
+/* The SPI clock the bus really runs at, which can be lower than asked for. */
+uint32_t arducam_spi_hz(arducam_t *cam);
+
+/* ---- Registers --------------------------------------------------------- */
+
+/* One register of the ArduChip, over SPI. False if the bus call failed;
+ * SPI has no acknowledge, so a missing chip reads as 0x00 or 0xFF. */
+bool arducam_chip_read(arducam_t *cam, uint8_t reg, uint8_t *value);
+bool arducam_chip_write(arducam_t *cam, uint8_t reg, uint8_t value);
+
+/* One register of the OV2640, over I2C. bank: ARDUCAM_BANK_DSP or
+ * ARDUCAM_BANK_SENSOR. False if the sensor did not acknowledge within
+ * 100 ms. */
+bool arducam_sensor_read(arducam_t *cam, int bank, uint8_t reg, uint8_t *value);
+bool arducam_sensor_write(arducam_t *cam, int bank, uint8_t reg, uint8_t value);
+
+/* ---- Checks ------------------------------------------------------------ */
+
+/*
+ * Write changing values to the ArduChip's test register and read them
+ * back, `rounds` times. Returns the number of wrong answers: 0 means the
+ * SPI wiring works at the present clock and mode. -1 if the bus call
+ * itself failed.
+ */
+int arducam_chip_errors(arducam_t *cam, int rounds);
+
+/* The same as a yes or no. False also leaves a hint about the wiring. */
+bool arducam_check_chip(arducam_t *cam, int rounds);
+
+/*
+ * Read the identity of the sensor. False if it does not answer, or if it
+ * is not an OV2640; *id is filled in whenever the sensor answered.
+ */
+bool arducam_sensor_id(arducam_t *cam, arducam_id_t *id);
+
+/*
+ * Reset the ArduChip and the sensor, which returns every register to its
+ * value after power-up. Takes about 0.3 s. False if either bus failed.
+ */
+bool arducam_reset(arducam_t *cam);
+
+/*
+ * Count the starts of pictures (VSYNC) that the sensor signals in `ms`
+ * milliseconds. 0 means the sensor is not running: no power, no clock, or
+ * standby. Returns -1 if the bus call failed. Short pulses can be missed,
+ * so the count can be too low.
+ */
+int arducam_vsync_count(arducam_t *cam, uint32_t ms);
+
+/* ---- Pictures ---------------------------------------------------------- */
+
+/*
+ * Take one picture into the FIFO and wait until it is complete. *bytes
+ * (NULL is allowed) gets its length. False if the ArduChip did not report
+ * a complete picture within timeout_ms, or if the picture is empty.
+ */
+bool arducam_capture(arducam_t *cam, uint32_t timeout_ms, uint32_t *bytes);
+
+/*
+ * The next `len` bytes of the picture in the FIFO. Each call continues
+ * where the one before ended. A buffer that starts at an address
+ * divisible by 4, with a length divisible by 4, is read without a copy.
+ * False if the bus call failed. Reading more than the picture holds is
+ * not an error and gives bytes without meaning.
+ */
+bool arducam_fifo_read(arducam_t *cam, uint8_t *buf, size_t len);
+
+/* Start reading the picture in the FIFO from its first byte again. */
+bool arducam_fifo_rewind(arducam_t *cam);
+
+#ifdef __cplusplus
+}
+#endif

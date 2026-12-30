@@ -30,13 +30,13 @@ ESP-IDF has no devicetree. If you come from Zephyr, this is where to look instea
 
 ## Pins
 
-No component of the kit uses a GPIO pin today, so nothing about pins is in the board folders. An app or driver that needs pins should get them in one of these ways, and not as numbers spread over the code:
+Nothing about pins is in the board folders. The one component that uses GPIO pins, `arducam`, gets their numbers from its caller. An app or driver that needs pins should get them in one of these ways, and not as numbers spread over the code:
 
 - **An app for one board:** `#define` lines at the top of `main.c`.
 - **A driver in `components/`:** a structure with the pin numbers that the caller fills in.
 - **An app for several boards:** a `Kconfig` file in the app's `main/` folder with one `int` option for each pin. A board's `sdkconfig.defaults` can then set values, and the code reads `CONFIG_<NAME>`.
 
-Which pins are free depends on the chip. On the ESP32, GPIO 6 to 11 belong to the flash chip and 34 to 39 are inputs only. On an ESP32-S3 with octal PSRAM, GPIO 35 to 37 belong to the PSRAM. The pins of an OV2640 camera on the DevKit V1 are in [video.md](video.md#wiring-devkit-v1).
+Which pins are free depends on the chip. On the ESP32, GPIO 6 to 11 belong to the flash chip and 34 to 39 are inputs only. On an ESP32-S3 with octal PSRAM, GPIO 35 to 37 belong to the PSRAM. The pins of an OV2640 camera on the DevKit V1 are in [video.md](video.md#wiring-devkit-v1), and those of an Arducam Mini 2MP Plus in [14_camera_probe](../examples/14_camera_probe/README.md#wiring-devkit-v1).
 
 ## Add a board
 
