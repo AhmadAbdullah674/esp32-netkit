@@ -67,12 +67,14 @@ Not done: a search for motion, Intra 4x4, the loop filter with the last picture 
 
 The stream is fragmented MP4: an init segment (`ftyp`, `moov` with the parameter sets in `avcC`), then one fragment for each picture (`moof` with `mfhd`, `traf`, `tfhd`, `tfdt`, `trun`, then `mdat`). There is one video track and no audio.
 
-MP4 writes sizes before the data (`trun`, `mdat`), and so do many protocols a sink may use. The board has no room to hold a whole picture and measure it, so the size must be known first:
+MP4 writes sizes before the data (`trun`, `mdat`), and so do many protocols a sink may use. The board has no room to hold a whole uncompressed picture and measure it, so the size must be known first. Without compression:
 
 - a key picture has a fixed size that can be calculated;
 - a picture of changes is small and is collected in the 12 KB buffer before it is sent.
 
-Everything else streams through in strips of 16 lines. Check changes to these components with ffmpeg or `ffprobe`.
+Everything else streams through in strips of 16 lines. With compression (`VIDEO_CODEC_H264`, the app's setting `video.codec h264`) no size is known beforehand, and every picture, key pictures too, is coded into one buffer before it is sent; compressed pictures are small enough for that. The buffer is a third of a byte for each pixel unless set (`picture_buffer`; 6.5 KB at 160 x 120, 25.7 KB at 320 x 240, 48 KB at most), and the encoder makes every picture fit it. The encoder keeps the last picture if that fits into `encoder_memory` (48 KB unless set), which it does up to 176 x 144, and works without it above. The pipeline then takes about 46 KB at 160 x 120 and 45 KB at 320 x 240, against 22 KB without compression at 160 x 120; these are sums of what it asks for, checked by counting on a computer, not measured on the board.
+
+Check changes to these components with ffmpeg or `ffprobe`; for the compressed stream `python3 tools/h264e_pipeline_check.py` does that for 30 cases, from the frame source to the MP4 file.
 
 ## The computer as the camera
 

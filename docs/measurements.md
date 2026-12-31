@@ -125,7 +125,7 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 | `11_protobuf` | 186 KB (no Wi-Fi) |
 | `12_cpp` | 919 KB |
 | `13_ws_h2` | 981 KB |
-| `camera_streamer` | 982 KB (30 December 2026, with the white balance by the board, the noise filter and the exposure of whole flickers); 970 KB with the camera (29 December 2026); 924 KB before |
+| `camera_streamer` | 999 KB (31 December 2026, with the encoder `h264e` in the pipeline: 16 KB more than the build before it); 982 KB (30 December 2026, with the white balance by the board, the noise filter and the exposure of whole flickers); 970 KB with the camera (29 December 2026); 924 KB before |
 | `app_tests` | 965 KB (84 tests) |
 | `app_tests/integration` | 1079 KB (72 tests); 1086 KB with the settings of `./run.sh integration stress` |
 | `app_tests/internet` | 914 KB |

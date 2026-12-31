@@ -148,7 +148,7 @@ WIFI password: <password>
 
 ## Video check
 
-`./run.sh camera_streamer video-check` restarts the board, stores `video.src`, hands out frames, records the board's stream, decodes it with ffmpeg and compares every picture with the frames handed out. Nothing is compressed, so they must be equal sample for sample. It passes when at least 8 of 10 are. See [video.md](video.md).
+`./run.sh camera_streamer video-check` restarts the board, stores `video.src`, hands out frames, records the board's stream, decodes it with ffmpeg and compares every picture with the frames handed out. Which rule holds is read from the line `codec=` of the board's `/stats`. Without compression (`video.codec plain`) the pictures must be equal sample for sample, and it passes when at least 8 of 10 are. With compression (`h264`, the default since 31 December 2026) each picture is matched to the frame it is closest to, and its luma PSNR against that frame must be at least 30 dB. The second rule has only been tried on recordings made on a computer, never against a board. See [video.md](video.md).
 
 ## Known unreliable results
 

@@ -74,7 +74,8 @@ Board settings (the app must call net_provision_serial)
                the video path with this computer at both ends: restarts the board
                (camera_streamer must be flashed), feeds it frames, records its
                stream and compares every picture with the frames handed out;
-               exit code 0 = the same
+               exit code 0 = the same (video.codec plain), or close to them
+               (video.codec h264, which compresses)
   test-server      run the HTTP/HTTPS/WebSocket test server on this computer
                (ports 7781 to 7785 and 7790 to 7795; see tools/test_server.py)
   h2-server        run the HTTP/2 test server on this computer

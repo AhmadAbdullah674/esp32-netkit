@@ -104,7 +104,7 @@ Each has a README with the commands and the output to expect.
 | [12_cpp](examples/12_cpp) | an app in C++: a small web server |
 | [13_ws_h2](examples/13_ws_h2) | three WebSockets on one TCP connection, for servers that support it |
 | [14_camera_probe](examples/14_camera_probe) | is an Arducam Mini 2MP Plus wired correctly: both buses, one picture, a picture as YUYV and as JPEG, the fastest clocks |
-| [camera_streamer](apps/camera_streamer) | a larger app: live H.264 video over HTTP, from a test pattern, from frames sent by a computer, or from an Arducam Mini 2MP Plus camera, whose pictures it can also serve as they are: JPEGs as MJPEG, or uncompressed |
+| [camera_streamer](apps/camera_streamer) | a larger app: live H.264 video over HTTP (compressed by the kit's own encoder, which has not run on a board yet, or uncompressed, which has), from a test pattern, from frames sent by a computer, or from an Arducam Mini 2MP Plus camera, whose pictures it can also serve as they are: JPEGs as MJPEG, or uncompressed |
 
 Examples 05, 06, 07, 09, 10 and 13 talk to a test server on your computer; `run.sh` has a command to start each one.
 
@@ -127,7 +127,7 @@ Examples 05, 06, 07, 09, 10 and 13 talk to a test server on your computer; `run.
 | `net_grpc` | gRPC client, one request and one reply per call |
 | `net_ws_h2` | several WebSockets on one TCP connection (WebSocket over HTTP/2) |
 | `nghttp2`, `nanopb` | build files for the two libraries; `kit_proto()` turns `.proto` files into C during the build |
-| `frame_src`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | the parts of `camera_streamer`: frame sources, H.264 and MP4 writers, pipeline, HTTP output |
+| `frame_src`, `h264e`, `h264_ipcm`, `fmp4`, `video`, `stream_http` | the parts of `camera_streamer`: frame sources, H.264 (compressed, and uncompressed) and MP4 writers, pipeline, HTTP output |
 
 The interface of each is explained in its header, in `components/<name>/include/`.
 
