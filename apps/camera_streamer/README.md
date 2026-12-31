@@ -211,7 +211,7 @@ To send the stream somewhere else, write another sink (four functions) and give 
 Everything in this section is the plain codec (`video.codec plain`). The compressed codec has not run on a board, so there is nothing measured to put beside it. What is known of it comes from a computer and from arithmetic:
 
 - Memory the pipeline asks for, calculated from the sizes in `video_pipeline.h`, not measured: about 46 KB at 160 x 120 (16 lines of the source 5 KB, the encoder with the last picture 33 KB, the buffer for one compressed picture 6.5 KB, 1 KB for the rest), against about 22 KB for the plain codec; about 45 KB at 320 x 240, where the encoder works without the last picture, because with it it would need 118 KB.
-- Sizes of the pictures, on a computer: `python3 tools/h264e_pipeline_check.py` prints them for the board's test pattern and for ffmpeg's test pictures, with the plain codec beside them.
+- Sizes of the pictures, from a computer: `python3 tools/h264e_pipeline_check.py` prints them for the board's test pattern and for ffmpeg's test pictures, with the plain codec beside them. On 30 December 2026, at 160 x 120 with the default settings: 60 pictures of the board's test pattern were 6.7 KB in all compressed and 157 KB plain; 40 pictures of `testsrc2`, in which everything moves, were 91 KB compressed (2.3 KB a picture, where the plain codec sends 31 KB for each); 40 pictures of `testsrc` were 29 KB. These are sizes of streams made on a computer, not rates of a board.
 
 Sizes of the plain codec follow from the format:
 

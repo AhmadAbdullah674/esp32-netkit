@@ -6,7 +6,7 @@ h264e_pipeline_check.py - runs the whole video pipeline on this computer,
 from frames to a .mp4 file, and checks the file with ffmpeg. It needs no
 board.
 
-    python3 tools/h264e_pipeline_check.py            all cases, about two minutes
+    python3 tools/h264e_pipeline_check.py            all cases, about a minute
     python3 tools/h264e_pipeline_check.py --keep DIR keep the files in DIR
 
 tools/h264e_check.py checks the encoder (components/h264e) alone. This one
