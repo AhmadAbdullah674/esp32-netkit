@@ -21,9 +21,15 @@
  *            difference from the last picture, or predicted from its
  *            neighbours if that is cheaper. There is no search for
  *            motion: the same place in the last picture is the only
- *            candidate, which suits a camera that stands still. The
- *            quantiser's dead zone takes a sensor's noise for "did not
- *            change", more so the higher `qp` is.
+ *            candidate, which suits a camera that stands still. "Did
+ *            not change" is decided by the quantiser: what it would
+ *            round to nothing is not sent, which takes a sensor's noise
+ *            with it, more so the higher `qp` is. To save time, a
+ *            macroblock also counts as unchanged without that look if
+ *            no 4 x 4 block of it differs by more than three times what
+ *            is sure to be rounded to nothing, and no block's mean moved
+ *            by enough to be sent (at qp 26: a sum of 78 over the 16
+ *            samples of a block, and 2.7 for the mean).
  *     false  no memory for the last picture (16 bytes a macroblock, and
  *            two lines). A macroblock is left out if the sums of its
  *            parts moved by less than `threshold`, else it is sent as a
@@ -34,6 +40,12 @@
  * macroblock is an exact copy. The loop filter against block edges is
  * off with `reference` (the encoder would have to run it too); without
  * `reference` it can be left on, at no cost to this device (`deblock`).
+ * It has a price in the picture, though: the filter smooths the edge
+ * between a macroblock that is sent and a still one beside it in every
+ * picture, and the still one is never sent again, so it slowly blurs
+ * until the next key picture. Measured on a computer next to a
+ * macroblock that changed in every picture: 2.6 grey levels in the three
+ * columns beside it after 39 pictures at qp 36, 0.1 at qp 26.
  *
  * Typical use, a picture of 160 x 120:
  *
@@ -93,9 +105,13 @@ extern "C" {
     ((size_t)64 + (size_t)(((width) + 15) / 16) * (size_t)(((height) + 15) / 16) * 3u)
 
 typedef struct {
-    uint16_t width, height;     /* pixels. The width must be divisible by 16, the height by 2 */
+    uint16_t width, height;     /* pixels, 16 to 4080 each. The width must be divisible by 16,
+                                   the height by 2, and the picture must fit level 5.1 of the
+                                   standard: at most 36864 macroblocks (3072 x 3072, for one) */
     uint8_t qp;                 /* how coarsely the picture is quantised: 10 (fine, many bits) to
-                                   51 (coarse). 6 more halve the bits, roughly. 0: 26 */
+                                   51 (coarse). 6 more halve the bits, roughly. 0: 26. From 42 on
+                                   a rare block is quantised a little more coarsely than this, to
+                                   stay in the range of numbers the standard allows a decoder */
     uint8_t qp_max;             /* with picture_bytes: the coarsest it may get. 0: 44, or `qp`
                                    if that is more */
     uint32_t picture_bytes;     /* the size to aim for, in bytes for a picture that is not a key
@@ -151,7 +167,8 @@ bool h264e_begin(h264e_t *enc, bool key, uint8_t *out, size_t cap);
  * The next lines of the picture, top to bottom: `lines` lines of YUYV,
  * width * 2 bytes each. Always 16, except at the bottom of a picture
  * whose height is not divisible by 16, where it is what is left. Returns
- * false if no picture was begun or it has all its lines.
+ * false if no picture was begun, if it has all its lines, or if `lines`
+ * is not that number; the picture can then still be given its lines.
  */
 bool h264e_rows(h264e_t *enc, const uint8_t *yuyv, int lines);
 

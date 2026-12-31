@@ -125,7 +125,7 @@ The sizes for `google.com` are the ones `curl` gives on the computer.
 | `11_protobuf` | 186 KB (no Wi-Fi) |
 | `12_cpp` | 919 KB |
 | `13_ws_h2` | 981 KB |
-| `camera_streamer` | 999 KB (31 December 2026, with the encoder `h264e` in the pipeline: 16 KB more than the build before it); 982 KB (30 December 2026, with the white balance by the board, the noise filter and the exposure of whole flickers); 970 KB with the camera (29 December 2026); 924 KB before |
+| `camera_streamer` | 1001 KB (31 December 2026, with the encoder `h264e` in the pipeline, built for speed: 18 KB more than the build before it); 982 KB (30 December 2026, with the white balance by the board, the noise filter and the exposure of whole flickers); 970 KB with the camera (29 December 2026); 924 KB before |
 | `app_tests` | 965 KB (84 tests) |
 | `app_tests/integration` | 1079 KB (72 tests); 1086 KB with the settings of `./run.sh integration stress` |
 | `app_tests/internet` | 914 KB |
@@ -277,7 +277,7 @@ At 320 x 240 (6 pictures each): 3.8 tinted rows a picture at `slow` 1 (31 a seco
 | eight different camera pictures, each a new scene (8 pictures, not 20) | 48.7 KB, 41.8 dB | 28.1 KB, 37.1 dB | 16.0 KB, 32.5 dB | 4.4 KB |
 | one camera picture 20 times, noise of 2 added to every sample | 10.9 KB, 41.0 dB | 5.2 KB at `qp` 24; 3.5 KB at `qp` 28 | | 4.6 KB at `qp` 24 |
 
-In the last row the pictures after the key picture took 110 to 537 bytes at `qp` 20, 8 to 107 at 24 and 5 to 18 at 28. The uncompressed stream needs 31 KB for every key picture of that size. Code for the ESP32: 15.0 KB at `-O2`, 12.8 KB at `-Os` (the object file of `h264e.c` alone, from the kit's compiler; no app was measured). Instructions for one macroblock on the computer (Arm, without vector instructions, counted by the system): 40,600 intra, 38,300 in a picture that pans, 7,300 in a still scene with the last picture kept and 2,900 without it. State: 1.9 KB besides the memory named in [video.md](video.md#h264-with-compression).
+In the last row the pictures after the key picture took 110 to 537 bytes at `qp` 20, 8 to 107 at 24 and 5 to 18 at 28. The uncompressed stream needs 31 KB for every key picture of that size. Code for the ESP32: 15.8 KB at `-O2`, which is how the kit builds this file, and 14.1 KB at `-Og`, as it builds the others (the object file of `h264e.c` alone, from the kit's compiler). Instructions for one macroblock on the computer (Arm, without vector instructions, counted by the system): 40,600 intra, 38,300 in a picture that pans, 7,300 in a still scene with the last picture kept and 2,900 without it. State: 1.9 KB besides the memory named in [video.md](video.md#h264-with-compression).
 
 **Also not from the board:** the noise filter (`tnr`) on a computer, 30 December 2026, with pictures of 160 x 120 made there: a still scene with slopes, an edge and a thin line, Gaussian noise on every byte, 240 pictures measured after 60. The figures are the standard deviation of one byte over the pictures, as a mean over the bytes, and the shift of the mean.
 

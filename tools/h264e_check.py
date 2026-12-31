@@ -73,6 +73,19 @@ def lavfi(path, source, width, height, frames, rate=5):
         sys.exit('h264e_check: ffmpeg made no pictures: ' + r.stderr.decode())
 
 
+def tile(path, width, height, frames):
+    """Pictures that take a coarse quantiser to the edge of the numbers a
+    decoder may count with: black macroblocks beside ones filled with a
+    harsh 4 x 4 pattern. An encoder that does not watch that range writes
+    a stream which decoders that count in 16 bits show differently."""
+    t = (255, 255, 0, 0, 198, 255, 255, 255, 133, 253, 4, 255, 0, 255, 255, 8)
+    one = bytes(v for r in range(height) for c in range(width)
+                for v in (0 if c % 32 < 16 else t[(r % 4) * 4 + c % 4], 128))
+    with open(path, 'wb') as f:
+        for _ in range(frames):
+            f.write(one)
+
+
 def patchwork(path, width, height, frames, seed):
     """Pictures made to reach codes that ordinary pictures seldom use.
 
@@ -234,10 +247,14 @@ class Result:
     pass
 
 
-def decode(stream, out, hardware=False):
-    """Decode with ffmpeg to raw 4:2:0. Returns what ffmpeg complained of."""
+def decode(stream, out, hardware=False, plain_c=False):
+    """Decode with ffmpeg to raw 4:2:0. Returns what ffmpeg complained of.
+    plain_c: without the processor's vector instructions, which makes
+    ffmpeg count the transform in 32 bits where it otherwise uses 16."""
     for sync in (['-fps_mode', 'passthrough'], ['-vsync', '0']):
         cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-y']
+        if plain_c:
+            cmd += ['-cpuflags', '0']
         if hardware:
             cmd += ['-hwaccel', 'videotoolbox']
         cmd += ['-i', stream] + sync
@@ -258,7 +275,7 @@ def psnr(a, b):
     return 99.0 if error == 0 else 10 * math.log10(65025.0 * len(a) / error)
 
 
-def case(binary, work, name, source, width, height, options, hardware=False):
+def case(binary, work, name, source, width, height, options, hardware=False, both=False):
     res = Result()
     res.name, res.options, res.problems, res.cover = name, options, [], set()
     stream = os.path.join(work, name + '.h264')
@@ -307,6 +324,13 @@ def case(binary, work, name, source, width, height, options, hardware=False):
             first = next(i for i in range(len(a)) if a[i] != b[i])
             res.problems.append('picture %d differs from what the encoder expects, first at byte %d of it'
                                 % (first // frame, first % frame))
+    if both and not res.problems:
+        other = os.path.join(work, name + '_plain_c.yuv')
+        status, complaints = decode(stream, other, plain_c=True)
+        c = open(other, 'rb').read() if os.path.exists(other) else b''
+        if status != 0 or c != b:
+            res.problems.append('ffmpeg shows other pictures when it counts in 32 bits: the stream leaves the range '
+                                'of numbers the standard allows')
     if hardware and not res.problems:
         hw = os.path.join(work, name + '_hardware.yuv')
         status, complaints = decode(stream, hw, hardware=True)
@@ -386,6 +410,8 @@ def main():
             path = os.path.join(work, '%s_%dx%d_%d_%d.yuyv' % (kind, width, height, frames, seed))
             if kind == 'patchwork':
                 patchwork(path, width, height, frames, seed)
+            elif kind == 'tile':
+                tile(path, width, height, frames)
             else:
                 lavfi(path, kind, width, height, frames)
             src[key] = path
@@ -393,9 +419,9 @@ def main():
 
     results = []
 
-    def go(name, kind, width, height, frames, options, binary=checked, hardware=False, seed=1):
+    def go(name, kind, width, height, frames, options, binary=checked, hardware=False, seed=1, both=False):
         res = case(binary, work, name, pictures(kind, width, height, frames, seed), width, height, options,
-                   hardware and hw)
+                   hardware and hw, both)
         results.append(res)
         return res
 
@@ -449,6 +475,13 @@ def main():
         for qp in ((12, 30) if quick else (10, 12, 16, 22, 30, 40)):
             go('patch%d_ref_qp%d' % (seed, qp), 'patchwork', 96, 80, 14, ['ref=1', 'qp=%d' % qp, 'key=7'], seed=seed)
             go('patch%d_noref_qp%d' % (seed, qp), 'patchwork', 96, 80, 14, ['ref=0', 'qp=%d' % qp, 'key=7'], seed=seed)
+    # The coarsest quantisers, with pictures that would leave the range of numbers a decoder may
+    # count with: ffmpeg must show the same whether it counts in 16 bits or in 32.
+    for qp in ((50,) if quick else (42, 45, 48, 49, 50, 51)):
+        go('range_ref_qp%d' % qp, 'tile', 64, 32, 3, ['qp=%d' % qp, 'ref=1'], both=True)
+        go('range_noref_qp%d' % qp, 'tile', 64, 32, 3, ['qp=%d' % qp, 'ref=0'], both=True)
+        if not quick:
+            go('patch_qp%d' % qp, 'patchwork', 96, 80, 14, ['ref=1', 'qp=%d' % qp, 'key=7'], seed=4, both=True)
     # Plain `char` as on the ESP32: the same bytes must come out.
     for name, kind, options in (('unsigned_ref', 'testsrc2', ['ref=1', 'qp=22']),
                                 ('unsigned_noref', 'mandelbrot', ['ref=0', 'qp=30', 'threshold=1'])):

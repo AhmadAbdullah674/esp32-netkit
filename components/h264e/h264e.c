@@ -28,6 +28,16 @@
 #define MB_BITS_MAX     3200    /* the most bits of a macroblock (Annex A.3.1) */
 #define LEVEL_MAX       2047    /* the largest quantised value the codes used here can carry */
 
+/* The standard does not allow a stream whose way back from values to
+ * samples leaves 16 bits at any step (8.5.12.2), and decoders that count
+ * in 16 bits show other samples for one than those that do not. Every
+ * number on that way is at most the sum of the block's scaled values, so
+ * a block whose sum stays below RANGE_MAX is safe. Only a coarse
+ * quantiser can go over it: from qp 42 on (qp / 6 of RANGE_K), where one
+ * step is large, and there only for rare pictures; below, it cannot. */
+#define RANGE_MAX       32700
+#define RANGE_K         7
+
 /* The encoder's own choices. Each can be set from outside, which the
  * check on a computer uses to compare values; the ones here are the best
  * of those it tried (docs/video.md). */
@@ -1000,6 +1010,49 @@ static void edges(const h264e_t *e, int mb_x, uint8_t *const dst[3], const int s
 
 /* ---- Values of a macroblock -------------------------------------------- */
 
+/* Keep a luma block in the range the standard allows (RANGE_MAX): while
+ * the sum of its scaled values is over it, the largest of them loses one
+ * step. first: the first value that belongs to the block alone. fixed:
+ * what the block has besides, the scaled DC value of an intra block.
+ * Returns how many values are left. */
+static int keep_in_range(int16_t *lv, int first, int32_t fixed, const quant_t *q)
+{
+    for (;;) {
+        int32_t sum = fixed < 0 ? -fixed : fixed, most = 0;
+        int at = -1, n = 0;
+        for (int i = first; i < 16; i++) {
+            if (lv[i] != 0) {
+                int32_t v = (lv[i] < 0 ? -lv[i] : lv[i]) * q->scale[CLASS[ZZ[i]]];
+                sum += v;
+                n++;
+                if (v > most) {
+                    most = v;
+                    at = i;
+                }
+            }
+        }
+        if (sum <= RANGE_MAX || at < 0) {
+            return n;
+        }
+        lv[at] = (int16_t)(lv[at] > 0 ? lv[at] - 1 : lv[at] + 1);
+    }
+}
+
+/* The luma DC values of an intra macroblock as the decoder scales them
+ * back (8.5.10), for each block, row by row. */
+static void luma_dc_back(const h264e_t *e, int32_t dc[16])
+{
+    const quant_t *q = &e->qy;
+    for (int i = 0; i < 16; i++) {
+        dc[ZZ[i]] = e->dc_y[i];
+    }
+    hadamard4(dc);
+    for (int i = 0; i < 16; i++) {
+        dc[i] = q->k >= 6 ? dc[i] * q->dc_scale * ((int32_t)1 << (q->k - 6))
+                          : (dc[i] * q->dc_scale + ((int32_t)1 << (5 - q->k))) >> (6 - q->k);
+    }
+}
+
 /* An intra macroblock's luma: the DC values of its 16 blocks go through a
  * transform of their own (e->dc_y), the others stay with their block
  * (e->lev[blk][1..15]). Returns true if any of those others is not zero. */
@@ -1036,6 +1089,16 @@ static bool luma_intra(h264e_t *e)
             level = LEVEL_MAX;
         }
         e->dc_y[i] = (int16_t)(v < 0 ? -level : level);
+    }
+    if (q->k >= RANGE_K && any) {
+        luma_dc_back(e, dc);
+        any = false;
+        for (int blk = 0; blk < 16; blk++) {
+            if (e->cnt[blk] != 0) {
+                e->cnt[blk] = (uint8_t)keep_in_range(e->lev[blk], 1, dc[BLK_Y[blk] + BLK_X[blk] / 4], q);
+                any = any || e->cnt[blk] != 0;
+            }
+        }
     }
     return any;
 }
@@ -1086,6 +1149,9 @@ static int luma_inter(h264e_t *e, const uint8_t *ref, int stride, const uint16_t
                 for (int i = 0; i < 16; i++) {
                     lv[i] = (int16_t)quant(y[ZZ[i]], q->mf[CLASS[ZZ[i]]], q->f_inter, q->qbits);
                     n += lv[i] != 0;
+                }
+                if (q->k >= RANGE_K && n > 0) {
+                    n = keep_in_range(lv, 0, 0, q);
                 }
             }
         }
@@ -1290,14 +1356,7 @@ static void rebuild_luma_intra(h264e_t *e, uint8_t *dst, int d_stride)
 {
     const quant_t *q = &e->qy;
     int32_t dc[16];
-    for (int i = 0; i < 16; i++) {
-        dc[ZZ[i]] = e->dc_y[i];
-    }
-    hadamard4(dc);
-    for (int i = 0; i < 16; i++) {
-        dc[i] = q->k >= 6 ? dc[i] * q->dc_scale * ((int32_t)1 << (q->k - 6))
-                          : (dc[i] * q->dc_scale + ((int32_t)1 << (5 - q->k))) >> (6 - q->k);
-    }
+    luma_dc_back(e, dc);
     for (int blk = 0; blk < 16; blk++) {
         int x = BLK_X[blk], y = BLK_Y[blk];
         uint8_t *at = dst + y * d_stride + x;
@@ -1567,10 +1626,33 @@ static void encode_mb(h264e_t *e, const uint8_t *strip, int lines, int mb_x)
 
 /* ---- Public calls ------------------------------------------------------ */
 
+/* The lowest level whose pictures may be this large (Table A-1: a limit
+ * for the macroblocks of a picture, MaxFS, and one for its longer side,
+ * the root of 8 times that), or 0 if none of those used here allows it. */
+static int level_for(unsigned mb_cols, unsigned mb_rows)
+{
+    static const struct {
+        uint16_t max_fs;
+        uint8_t level_idc;
+    } LEVEL[] = { { 1620, 30 }, { 3600, 31 }, { 5120, 32 }, { 8192, 40 }, { 8704, 42 }, { 22080, 50 }, { 36864, 51 } };
+    unsigned side = mb_cols > mb_rows ? mb_cols : mb_rows;
+    unsigned need = mb_cols * mb_rows, by_side = (side * side + 7) / 8;
+    if (by_side > need) {
+        need = by_side;
+    }
+    for (unsigned i = 0; i < sizeof(LEVEL) / sizeof(LEVEL[0]); i++) {
+        if (need <= LEVEL[i].max_fs) {
+            return LEVEL[i].level_idc;
+        }
+    }
+    return 0;
+}
+
 h264e_t *h264e_init(const h264e_config_t *cfg, void *memory, size_t memory_bytes)
 {
     if (cfg == NULL || memory == NULL || cfg->width < 16 || cfg->height < 16 || cfg->width % 16 != 0 ||
         cfg->height % 2 != 0 || cfg->width > 4080 || cfg->height > 4080 ||
+        level_for(cfg->width / 16u, (cfg->height + 15u) / 16u) == 0 ||
         memory_bytes < H264E_BYTES(cfg->width, cfg->height, cfg->reference)) {
         return NULL;
     }
@@ -1616,12 +1698,6 @@ h264e_t *h264e_init(const h264e_config_t *cfg, void *memory, size_t memory_bytes
     return e;
 }
 
-static int level_idc(const h264e_t *e)
-{
-    unsigned mbs = (unsigned)e->mb_cols * e->mb_rows;
-    return mbs <= 1620 ? 30 : mbs <= 3600 ? 31 : mbs <= 8192 ? 40 : 51;
-}
-
 size_t h264e_sps(const h264e_t *e, uint8_t out[H264E_PARAM_MAX])
 {
     bits_t b = { .out = out, .cap = H264E_PARAM_MAX };
@@ -1630,7 +1706,7 @@ size_t h264e_sps(const h264e_t *e, uint8_t out[H264E_PARAM_MAX])
     out[b.len++] = NAL_SPS;
     put_bits(&b, 66, 8);            /* profile_idc: Baseline */
     put_bits(&b, 0xC0, 8);          /* constraint_set0_flag, constraint_set1_flag; the rest 0 */
-    put_bits(&b, (uint32_t)level_idc(e), 8);
+    put_bits(&b, (uint32_t)level_for(e->mb_cols, e->mb_rows), 8);       /* level_idc */
     put_ue(&b, 0);                  /* seq_parameter_set_id */
     put_ue(&b, 0);                  /* log2_max_frame_num_minus4: frame_num has 4 bits */
     put_ue(&b, 2);                  /* pic_order_cnt_type: pictures are shown in the order sent */
@@ -1708,7 +1784,9 @@ bool h264e_begin(h264e_t *e, bool key, uint8_t *out, size_t cap)
     if (e->key) {
         e->frame_num = 0;
         /* Two key pictures in a row in the stream must differ in this. One
-         * that is lost on the way is not in the stream. */
+         * that is lost on the way is not in the stream. (A caller that
+         * drops a key picture which was written whole must ask for another
+         * key picture twice, or the numbers repeat.) */
         e->idr_now = (e->idr_id == 1) ? 2 : 1;
     } else {
         e->frame_num = (e->frame_num + 1) & 15;
@@ -1798,8 +1876,8 @@ size_t h264e_end(h264e_t *e, h264e_picture_t *info)
 
     /* The quantiser of the next picture: 6 more halve the bits, roughly. */
     if (e->cfg.picture_bytes != 0) {
-        uint32_t aim = e->cfg.picture_bytes * (e->key ? 4u : 1u);
-        uint32_t ratio = (uint32_t)(((uint64_t)b->len * 8u) / aim);      /* in eighths */
+        uint64_t aim = (uint64_t)e->cfg.picture_bytes * (e->key ? 4u : 1u);
+        uint64_t ratio = ((uint64_t)b->len * 8u) / aim;      /* in eighths */
         int qp = e->qp;
         qp += e->pic.squeezed != 0 || ratio >= 32 ? 8 : ratio >= 16 ? 5 : ratio >= 12 ? 3 : ratio >= 9 ? 1 : 0;
         qp -= ratio <= 4 ? 2 : ratio <= 6 ? 1 : 0;
