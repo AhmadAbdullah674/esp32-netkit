@@ -10,11 +10,14 @@
 
 #include "fmp4.h"
 #include "h264_ipcm.h"
+#include "h264e.h"
 
 #define STRIP_LINES     16
 #define OUT_BYTES       2880        /* collected before each write to the sink: two network packets */
 #define TIMESCALE       1000        /* times in the stream are milliseconds */
 #define EMPTY_SLICE_MAX (4 + H264_HEAD_MAX)
+#define ENCODER_BYTES   48000       /* what h264e may take if the caller does not say */
+#define PICTURE_BYTES   48000       /* the largest buffer for a compressed picture if the caller does not say */
 
 /* What a macroblock looked like when it was last sent: the sums of its
  * four luma quarters and of its two colour planes (64 samples each), which
@@ -28,13 +31,17 @@ typedef struct {
 struct video_pipeline {
     video_config_t cfg;
     frame_info_t info;
-    h264_t h264;
+    h264_t h264;                /* the plain codec; the other one takes the picture's size in macroblocks from it */
     uint8_t *strip;             /* 16 lines from the source */
-    uint8_t *out;               /* on its way to the sink */
+    uint8_t *out;               /* plain: on its way to the sink */
     size_t out_len;
-    uint8_t *delta;             /* a whole picture of changed parts */
+    uint8_t *delta;             /* plain: a whole picture of changed parts */
     size_t delta_cap;
-    mb_sig_t *shown;            /* per macroblock: what the viewers have */
+    mb_sig_t *shown;            /* plain, per macroblock: what the viewers have */
+    void *enc_memory;           /* h264: what the encoder works in */
+    h264e_t *enc;               /* h264: the encoder, inside enc_memory */
+    uint8_t *picture;           /* h264: one fragment, whole: its head, the picture's length, the picture */
+    size_t picture_cap;         /* h264: bytes for the length and the picture */
     uint8_t init[FMP4_INIT_MAX];
     uint32_t sequence;          /* fragments written */
     uint32_t start_ms;          /* time of the first frame */
@@ -292,6 +299,155 @@ static void write_delta_picture(video_pipeline_t *v, uint32_t time)
     v->stats.parts_skipped += (uint32_t)h->mb_cols * h->mb_rows - changed;
 }
 
+/* A compressed picture. Its size is known only when its last line has
+ * come, so the encoder writes it into v->picture, behind the room for the
+ * fragment's head and for the picture's length, and the whole fragment
+ * goes to the sink from there, without being copied again. key: a key
+ * picture is wanted (the encoder makes one by itself too, as the first
+ * picture and after a picture it could not finish). Returns false if
+ * there is no picture: nothing went to the sink then. */
+static bool write_coded_picture(video_pipeline_t *v, bool key, uint32_t time)
+{
+    video_sink_t *sink = v->cfg.sink;
+    uint8_t *unit = v->picture + FMP4_FRAGMENT_HEAD;    /* 4 bytes of length, then the NAL unit */
+    h264e_picture_t pic;
+    size_t len = 0;
+
+    if (h264e_begin(v->enc, key, unit + 4, v->picture_cap - 4)) {
+        for (int row = 0; row < v->h264.mb_rows; row++) {
+            int lines = v->info.height - row * STRIP_LINES;
+            next_strip(v, row);
+            h264e_rows(v->enc, v->strip, lines < STRIP_LINES ? lines : STRIP_LINES);
+        }
+        len = h264e_end(v->enc, &pic);      /* 0 if a call above failed */
+    }
+    if (len == 0) {
+        return false;
+    }
+
+    size_t total = FMP4_FRAGMENT_HEAD + 4 + len;
+    put_be32(unit, len);
+    fmp4_fragment_head(v->picture, ++v->sequence, time, TIMESCALE / v->info.fps, (uint32_t)(len + 4), pic.key);
+    sink->begin(sink, pic.key, total);
+    for (size_t at = 0; at < total;) {
+        size_t n = total - at < OUT_BYTES ? total - at : OUT_BYTES;
+        sink->write(sink, v->picture + at, n);
+        at += n;
+    }
+    sink->end(sink);
+
+    v->since_key = pic.key ? 0 : (uint16_t)(v->since_key + 1);
+    v->stats.bytes += (uint32_t)total;
+    v->stats.last_bytes = (uint32_t)(len + 4);
+    v->stats.last_qp = pic.qp;
+    v->stats.key_pictures += pic.key ? 1u : 0u;
+    v->stats.parts_sent += (uint32_t)pic.intra + pic.inter;
+    v->stats.parts_skipped += pic.skipped;
+    v->stats.parts_held += pic.squeezed;
+    return true;
+}
+
+/* ---- Setting up -------------------------------------------------------- */
+
+/* What the plain codec needs, and the stream's description into v->init.
+ * Returns the length of that, or 0 on failure (s_error says why). */
+static size_t setup_plain(video_pipeline_t *v)
+{
+    size_t mbs = (size_t)v->h264.mb_cols * v->h264.mb_rows;
+    v->delta_cap = v->cfg.skip ? v->cfg.skip_buffer : 0;
+    /* Even a picture in which nothing changed takes a few bytes for every slice. */
+    if (v->cfg.skip && v->delta_cap < (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX + 1024) {
+        v->delta_cap = (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX + 1024;
+    }
+    v->out = malloc(OUT_BYTES);
+    v->shown = calloc(mbs, sizeof(mb_sig_t));
+    v->delta = v->cfg.skip ? malloc(v->delta_cap) : NULL;
+    if (v->out == NULL || v->shown == NULL || (v->cfg.skip && v->delta == NULL)) {
+        s_error = "out of memory";
+        return 0;
+    }
+
+    uint8_t sps[H264_PARAM_MAX], pps[H264_PARAM_MAX];
+    const fmp4_config_t mp4 = {
+        .width = v->info.width, .height = v->info.height, .timescale = TIMESCALE,
+        .sps = sps, .sps_len = h264_sps(&v->h264, sps),
+        .pps = pps, .pps_len = h264_pps(&v->h264, pps),
+    };
+    size_t init_len = fmp4_init_segment(&mp4, v->init, sizeof(v->init));
+    if (init_len == 0) {
+        s_error = "the stream description does not fit";
+    }
+    return init_len;
+}
+
+/* The same for the compressed codec: the encoder, the buffer for one
+ * picture, and the stream's description with the encoder's parameter sets. */
+static size_t setup_coded(video_pipeline_t *v)
+{
+    const int width = v->info.width, height = v->info.height;
+    const size_t limit = v->cfg.encoder_memory != 0 ? v->cfg.encoder_memory : ENCODER_BYTES;
+
+    if (v->cfg.qp != 0 && (v->cfg.qp < 10 || v->cfg.qp > 51)) {
+        s_error = "qp must be 0 or from 10 to 51";
+        return 0;
+    }
+    h264e_config_t enc = {
+        .width = v->info.width, .height = v->info.height,
+        .qp = v->cfg.qp, .picture_bytes = v->cfg.picture_bytes,
+        /* The last picture is of use only where pictures build on it. */
+        .reference = v->cfg.skip && H264E_BYTES(width, height, true) <= limit,
+    };
+    if (!enc.reference) {
+        enc.threshold = v->cfg.threshold;
+        enc.deblock = true;
+    }
+    size_t memory = H264E_BYTES(width, height, enc.reference);
+    if (memory > limit) {
+        s_error = "encoder_memory is too small for pictures of this size";
+        return 0;
+    }
+
+    /* The buffer holds the picture and the 4 bytes of its length. */
+    size_t smallest = H264E_PICTURE_MIN(width, height);
+    size_t cap = v->cfg.picture_buffer;
+    if (cap == 0) {
+        cap = (size_t)width * (size_t)height / 3;
+        if (cap > PICTURE_BYTES) {
+            cap = PICTURE_BYTES;
+        }
+        if (cap < smallest + 1024) {
+            cap = smallest + 1024;
+        }
+    }
+    if (cap < smallest + 4) {
+        cap = smallest + 4;
+    }
+    v->picture_cap = cap;
+    v->enc_memory = malloc(memory);
+    v->picture = malloc(FMP4_FRAGMENT_HEAD + cap);
+    if (v->enc_memory == NULL || v->picture == NULL) {
+        s_error = "out of memory";
+        return 0;
+    }
+    v->enc = h264e_init(&enc, v->enc_memory, memory);
+    if (v->enc == NULL) {
+        s_error = "the encoder does not accept pictures of this size";
+        return 0;
+    }
+
+    uint8_t sps[H264E_PARAM_MAX], pps[H264E_PARAM_MAX];
+    const fmp4_config_t mp4 = {
+        .width = v->info.width, .height = v->info.height, .timescale = TIMESCALE,
+        .sps = sps, .sps_len = h264e_sps(v->enc, sps),
+        .pps = pps, .pps_len = h264e_pps(v->enc, pps),
+    };
+    size_t init_len = fmp4_init_segment(&mp4, v->init, sizeof(v->init));
+    if (init_len == 0) {
+        s_error = "the stream description does not fit";
+    }
+    return init_len;
+}
+
 /* ---- Public calls ------------------------------------------------------ */
 
 video_pipeline_t *video_pipeline_create(const video_config_t *cfg)
@@ -299,6 +455,10 @@ video_pipeline_t *video_pipeline_create(const video_config_t *cfg)
     if (cfg == NULL || cfg->src == NULL || cfg->sink == NULL || cfg->sink->begin == NULL ||
         cfg->sink->write == NULL || cfg->sink->end == NULL) {
         s_error = "bad argument";
+        return NULL;
+    }
+    if (cfg->codec != VIDEO_CODEC_PLAIN && cfg->codec != VIDEO_CODEC_H264) {
+        s_error = "codec must be VIDEO_CODEC_PLAIN or VIDEO_CODEC_H264";
         return NULL;
     }
     video_pipeline_t *v = calloc(1, sizeof(*v));
@@ -324,31 +484,15 @@ video_pipeline_t *video_pipeline_create(const video_config_t *cfg)
         return NULL;
     }
 
-    size_t mbs = (size_t)v->h264.mb_cols * v->h264.mb_rows;
-    v->delta_cap = v->cfg.skip ? v->cfg.skip_buffer : 0;
-    /* Even a picture in which nothing changed takes a few bytes for every slice. */
-    if (v->cfg.skip && v->delta_cap < (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX + 1024) {
-        v->delta_cap = (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX + 1024;
-    }
+    v->stats.codec = v->cfg.codec;
     v->strip = malloc((size_t)STRIP_LINES * v->info.width * 2);
-    v->out = malloc(OUT_BYTES);
-    v->shown = calloc(mbs, sizeof(mb_sig_t));
-    v->delta = v->cfg.skip ? malloc(v->delta_cap) : NULL;
-    if (v->strip == NULL || v->out == NULL || v->shown == NULL || (v->cfg.skip && v->delta == NULL)) {
+    if (v->strip == NULL) {
         s_error = "out of memory";
         video_pipeline_destroy(v);
         return NULL;
     }
-
-    uint8_t sps[H264_PARAM_MAX], pps[H264_PARAM_MAX];
-    const fmp4_config_t mp4 = {
-        .width = v->info.width, .height = v->info.height, .timescale = TIMESCALE,
-        .sps = sps, .sps_len = h264_sps(&v->h264, sps),
-        .pps = pps, .pps_len = h264_pps(&v->h264, pps),
-    };
-    size_t init_len = fmp4_init_segment(&mp4, v->init, sizeof(v->init));
+    size_t init_len = v->cfg.codec == VIDEO_CODEC_H264 ? setup_coded(v) : setup_plain(v);
     if (init_len == 0) {
-        s_error = "the stream description does not fit";
         video_pipeline_destroy(v);
         return NULL;
     }
@@ -387,21 +531,30 @@ video_result_t video_pipeline_step(video_pipeline_t *v)
     }
     v->last_time = time;
 
-    /* A picture of changes, if they are likely to fit: as many
-     * macroblocks as changed last time, and the ends of all slices. */
-    size_t expected = (size_t)v->changed_last * (H264_MB_BYTES + H264_GAP_MAX) +
-                      (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX;
-    bool key = !v->cfg.skip || v->need_key || v->since_key + 1 >= v->cfg.key_interval ||
-               expected > v->delta_cap;
+    bool key = !v->cfg.skip || v->need_key || v->since_key + 1 >= v->cfg.key_interval;
+    bool written = true;
 
     v->src_failed = false;
     v->need_key = false;
-    if (key) {
-        write_key_picture(v, time);
+    if (v->cfg.codec == VIDEO_CODEC_H264) {
+        written = write_coded_picture(v, key, time);
     } else {
-        write_delta_picture(v, time);
+        /* A picture of changes, if they are likely to fit: as many
+         * macroblocks as changed last time, and the ends of all slices. */
+        size_t expected = (size_t)v->changed_last * (H264_MB_BYTES + H264_GAP_MAX) +
+                          (size_t)v->h264.mb_rows * EMPTY_SLICE_MAX;
+        if (key || expected > v->delta_cap) {
+            write_key_picture(v, time);
+        } else {
+            write_delta_picture(v, time);
+        }
     }
     src->end(src);
+    if (!written) {
+        v->need_key = true;         /* the encoder starts again with a key picture */
+        v->stats.source_failures++;
+        return VIDEO_NO_FRAME;
+    }
     v->stats.pictures++;
 
     if (v->src_failed) {
@@ -432,6 +585,8 @@ void video_pipeline_destroy(video_pipeline_t *v)
         free(v->out);
         free(v->delta);
         free(v->shown);
+        free(v->enc_memory);
+        free(v->picture);
         free(v);
     }
 }
