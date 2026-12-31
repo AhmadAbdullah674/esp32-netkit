@@ -19,7 +19,7 @@ To send the stream somewhere else, write another sink. The pipeline does not cha
 
 ## H.264 without compression
 
-The ESP32 cannot encode H.264 in the usual sense; Espressif's `esp_h264` supports only newer chips (ESP32-S3, P4, S31). H.264 also lets a macroblock (16 x 16 pixels) be sent as plain samples, called I_PCM, and every decoder must accept that. The board writes a valid Baseline stream made of such macroblocks.
+Espressif's `esp_h264` supports only newer chips (ESP32-S3, P4, S31), and for a long time the kit had no encoder of its own that compresses; it has one now ([H.264 with compression](#h264-with-compression)), which has not run on a board yet. This section is about the older way, which has. H.264 also lets a macroblock (16 x 16 pixels) be sent as plain samples, called I_PCM, and every decoder must accept that. The board writes a valid Baseline stream made of such macroblocks.
 
 - **Parameter sets:** SPS with `profile_idc` 66, level 3.0, picture order count type 2, `frame_mbs_only` 1, and the size in macroblocks; PPS with CAVLC. They are sent once, in the MP4 init segment.
 - **Colour:** frames arrive as YUV 4:2:2 and are sent as 4:2:0, which Baseline needs. The chroma is the mean of two lines.
@@ -41,6 +41,27 @@ Changed macroblocks are collected in a 12 KB buffer, which holds 30 of them. Wha
 At 5 pictures a second a 320 x 240 stream of key pictures only needs about 4.6 Mbit/s, more than the 1.8 to 3.4 Mbit/s of TCP upload measured with default settings. Use 160 x 120, a lower rate, or scenes in which little changes, or tune the buffers ([networking.md](networking.md#getting-more-memory-or-speed)). Measured rates are in [measurements.md](measurements.md#video).
 
 Some hardware decoders may not accept I_PCM. Test the player you need early.
+
+## H.264 with compression
+
+`components/h264e` is an encoder that compresses, written for this chip: Baseline profile, 4:2:0, CAVLC, one slice a picture, about 15 KB of code. **It has not run on an ESP32.** It was written and checked on a computer on 31 December 2026; every figure in this section is from there, and the times on the board are estimates.
+
+- **Input** as everywhere in the kit: YUYV in strips of 16 lines, never a whole source picture.
+- **Key pictures:** every macroblock is predicted from its neighbours (Intra 16x16, the best of four ways for the luma and of four for the chroma, chosen by the sum of absolute differences), the rest goes through the standard's 4 x 4 transform and quantiser and is written with its variable-length codes.
+- **Other pictures, with the last picture kept** (1.5 bytes a pixel: 33 KB at 160 x 120, 118 KB at 320 x 240): a macroblock that did not change is skipped, one that changed is sent as its difference from the same place in the last picture, or as an intra one if that is closer. There is no search for motion, which suits a camera that stands still, and which lets the encoder write the new picture over the old one, so it needs one picture of memory and not two. The quantiser's dead zone takes sensor noise for "did not change": a real camera picture of 160 x 120 with noise of 2 added to every sample, 20 times in a row at `qp` 24, gave a key picture of 4.6 KB and then pictures of 8 to 107 bytes.
+- **Other pictures, without it** (16 bytes a macroblock and two lines: 4 KB and 8 KB at the two sizes): a macroblock is skipped if the sums of its parts moved by less than a threshold, as in the uncompressed pipeline, and is otherwise sent as a new intra one. That costs more bits where things move, and it is what fits at 320 x 240 on a board without PSRAM. The decoder's loop filter against block edges can stay on in this mode, at no cost to the board, because the encoder never looks at the decoder's picture; with the last picture kept it is off, since the encoder would have to run the filter too.
+- **A picture always fits its buffer.** The size is not known before the picture is coded, so the pipeline holds it whole before sending it. When the buffer runs short, the macroblocks that are left go in their shortest form, and with a size to aim for (`picture_bytes`) the next pictures are quantised more coarsely.
+- **The parameter sets** say that the samples use the full range (0 to 255, with the matrix of ITU-R BT.601), which the uncompressed stream does not say, and that no picture is held back for reordering, so a player may show each one at once.
+
+How it was checked, with `python3 tools/h264e_check.py`: 80 streams (ffmpeg's test sources and pictures made to reach rare codes; 16 x 16 to 640 x 480; `qp` 10 to 51; both kinds of other pictures; buffers that are too small; pictures no code can shorten) were decoded with ffmpeg 9.1. In 78 of them the decoder's pictures are, byte for byte, the pictures the encoder expects a decoder to show; the other two have the loop filter on and are as close to their source. Apple's VideoToolbox decoder gave the same bytes for the three streams it was tried on. All 665 entries of the code tables occur in streams that passed.
+
+Compared with x264 at the same quantiser (Baseline profile, loop filter off, 20 pictures of 160 x 120): about as many bytes for about the same closeness to the source as its preset `ultrafast`, and up to 22 % more bytes than its preset `medium`, which is also 1 to 2 dB closer. At `qp` 26: 43.5 KB and 42.6 dB for ffmpeg's `testsrc2` (x264 `ultrafast` 40.0 KB and 41.5 dB, `medium` 35.6 KB and 43.5 dB), 27.0 KB and 38.8 dB for its `mandelbrot` (28.2 KB and 39.3 dB, 28.3 KB and 40.9 dB), 28.1 KB and 37.1 dB for eight different camera pictures (29.1 KB and 36.4 dB, 25.8 KB and 37.9 dB).
+
+The encoder's own choices (when to try an intra macroblock in another picture, what counts as "did not change" without a look at the values, how the quantiser rounds, which lonely values are dropped) are constants at the top of `h264e.c`. They were compared on five clips of 160 x 120 at `qp` 20, 26 and 32 (the three above, the still camera picture with noise, and the same picture panning by 2 pixels a picture), by the bytes needed for the same closeness, taking 6 dB for a doubling of the bytes. Trying intra from a difference of 1 a sample, without a bias, saved 1.9 % against the first guess (5.6 % for `testsrc2`). Dropping lonely values is what keeps noise out: without it the still picture with noise took twice the bytes.
+
+Estimated time on the ESP32, from counting the instructions an Arm processor needs for the same C code, compiled without vector instructions (40,600 for an intra macroblock of a camera picture at `qp` 24, 38,300 for a macroblock of the panning picture, 7,300 for one of a still scene with the last picture kept, 2,900 without it) and taking two clock cycles at 240 MHz for each: 0.34 ms, 0.32 ms, 0.06 ms and 0.02 ms a macroblock, so about 27 ms for a key picture of 160 x 120 and 5 ms for a picture of a still scene. This may be off by a factor of two either way.
+
+Not done: a search for motion, Intra 4x4, the loop filter with the last picture kept, more than a simple rule for the quantiser, more than one slice ([LATER.md](../LATER.md)).
 
 ## MP4 with sizes known in advance
 

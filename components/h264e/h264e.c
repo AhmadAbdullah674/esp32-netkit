@@ -28,12 +28,61 @@
 #define MB_BITS_MAX     3200    /* the most bits of a macroblock (Annex A.3.1) */
 #define LEVEL_MAX       2047    /* the largest quantised value the codes used here can carry */
 
+/* The encoder's own choices. Each can be set from outside, which the
+ * check on a computer uses to compare values; the ones here are the best
+ * of those it tried (docs/video.md). */
+
 /* A macroblock of another picture is tried as an intra one too when it
  * differs from the last picture by more than this (sum of absolute luma
- * differences; 6 for each sample), and taken as one when that prediction
- * is closer by more than INTRA_BIAS. */
-#define INTRA_TRY       1536
-#define INTRA_BIAS      256
+ * differences; 1 for each sample), and taken as one when that prediction
+ * is closer by more than INTRA_BIAS. With 1536 and 256 the five clips of
+ * the comparison needed 1.9 % more bits for the same closeness. */
+#ifndef INTRA_TRY
+#define INTRA_TRY       256
+#endif
+#ifndef INTRA_BIAS
+#define INTRA_BIAS      0
+#endif
+
+/* A macroblock counts as "did not change" without a look at its values
+ * if no 4 x 4 block of it differs from the last picture by more than
+ * STILL_NUM / STILL_DEN times what is sure to quantise to zeros, and no
+ * block's mean moved by enough to give a DC value. Up to 1 nothing is
+ * lost by it; above 1 it also passes what the quantiser rounded off in
+ * the picture before, which would otherwise go through the transform
+ * only to be dropped as not worth its bits. With 3, a still scene took
+ * 6,500 instructions a macroblock on the computer that checked it and
+ * 12,100 with 1, and the clips came out as close to their sources. */
+#ifndef STILL_NUM
+#define STILL_NUM       3
+#endif
+#ifndef STILL_DEN
+#define STILL_DEN       1
+#endif
+
+/* Rounding of the quantiser, as a part of one step: 1 / F_INTRA for
+ * intra macroblocks, 1 / F_INTER for the others, where a smaller part
+ * makes zero of more. */
+#ifndef F_INTRA
+#define F_INTRA         3
+#endif
+#ifndef F_INTER
+#define F_INTER         6
+#endif
+
+/* A few lonely ones cost more bits than the eye gains from them: values
+ * of an inter macroblock that are worth less than this (see worth())
+ * are dropped, for a quarter of the luma, the whole luma, and a chroma
+ * plane. */
+#ifndef DROP_QUARTER
+#define DROP_QUARTER    4
+#endif
+#ifndef DROP_LUMA
+#define DROP_LUMA       6
+#endif
+#ifndef DROP_CHROMA
+#define DROP_CHROMA     7
+#endif
 
 /* ---- Writing bits ------------------------------------------------------ */
 
@@ -229,11 +278,15 @@ typedef struct {
     int32_t dc_scale;       /* LevelScale4x4(qp % 6, 0, 0), for the DC values */
     int32_t qbits;          /* 15 + qp / 6 */
     int32_t k;              /* qp / 6 */
-    int32_t f_intra;        /* rounding of the quantiser: a third of a step ... */
-    int32_t f_inter;        /* ... and a sixth, which makes zero of more */
+    int32_t f_intra;        /* rounding of the quantiser: a part of a step (F_INTRA) ... */
+    int32_t f_inter;        /* ... and a smaller part (F_INTER), which makes zero of more */
+    int32_t dead_intra[3];  /* a value of at most this, by kind of place, becomes zero ... */
+    int32_t dead_inter[3];  /* ... with f_intra and with f_inter */
     int32_t zero_sad;       /* a 4 x 4 block of differences that sum to this or less
                                quantises to nothing but zeros (with f_inter) */
+    int32_t zero_mean;      /* a DC value of a luma block of at most this becomes zero */
     int32_t zero_dc;        /* the same for the DC values of an 8 x 8 chroma plane */
+    int32_t still_sad;      /* a block that differs by this or less counts as unchanged (STILL_NUM) */
 } quant_t;
 
 /* What a macroblock looked like when it was last sent, for an encoder
@@ -333,16 +386,36 @@ static void set_quant(quant_t *q, int qp)
         q->scale[c] = (int32_t)V[m][c] << k;
     }
     q->dc_scale = 16 * V[m][0];
-    q->f_intra = ((int32_t)1 << q->qbits) / 3;
-    q->f_inter = ((int32_t)1 << q->qbits) / 6;
+    q->f_intra = ((int32_t)1 << q->qbits) / F_INTRA;
+    q->f_inter = ((int32_t)1 << q->qbits) / F_INTER;
+    for (int c = 0; c < 3; c++) {
+        q->dead_intra[c] = (((int32_t)1 << q->qbits) - q->f_intra - 1) / q->mf[c];
+        q->dead_inter[c] = (((int32_t)1 << q->qbits) - q->f_inter - 1) / q->mf[c];
+    }
     /* A value becomes zero if value * mf + f_inter < 1 << qbits. A sum of
      * 16 differences reaches a value at most 1, 4 and 2 times its size
      * for the three kinds of place. */
     int32_t room = ((int32_t)1 << q->qbits) - q->f_inter - 1;
     int32_t a = room / q->mf[0], b = room / (4 * q->mf[1]), c = room / (2 * q->mf[2]);
     q->zero_sad = a < b ? (a < c ? a : c) : (b < c ? b : c);
-    /* The DC values are quantised with half the step (8.5.11.1). */
+    q->zero_mean = a;
+    q->still_sad = q->zero_sad * STILL_NUM / STILL_DEN;
+    /* The chroma DC values are quantised with half the step (8.5.11.1). */
     q->zero_dc = (2 * room + 1) / q->mf[0];
+}
+
+/* Would every value of a block from place `first` on become zero? Most
+ * blocks of a picture that hardly changed are like that, and this tells
+ * without a multiplication. dead: quant_t.dead_intra or dead_inter. */
+static bool all_zero(const int32_t y[16], const int32_t dead[3], int first)
+{
+    for (int i = first; i < 16; i++) {
+        int32_t limit = dead[CLASS[i]];
+        if (y[i] > limit || y[i] < -limit) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static int quant(int32_t value, int32_t mf, int32_t f, int32_t qbits)
@@ -413,6 +486,12 @@ static void inverse4_add(uint8_t *dst, int d_stride, const uint8_t *p, int p_str
 static void dc_add(uint8_t *dst, int d_stride, const uint8_t *p, int p_stride, int32_t dc)
 {
     int32_t r = (dc + 32) >> 6;
+    if (r == 0) {
+        for (int i = 0; dst != p && i < 4; i++) {
+            memcpy(dst + i * d_stride, p + i * p_stride, 4);
+        }
+        return;
+    }
     for (int i = 0; i < 4; i++) {
         for (int j = 0; j < 4; j++) {
             dst[j] = clip255(p[j] + r);
@@ -617,44 +696,67 @@ static bool changed(const mb_sig_t *now, const mb_sig_t *shown, unsigned limit)
     return false;
 }
 
-/* Sum of the absolute differences of n samples. */
-static unsigned sad(const uint8_t *a, const uint8_t *b, int n)
-{
-    unsigned sum = 0;
-    for (int i = 0; i < n; i++) {
-        int d = a[i] - b[i];
-        sum += (unsigned)(d < 0 ? -d : d);
-    }
-    return sum;
-}
-
-/* The same for a square of `size` samples (16 or 8) against a picture,
- * for each of its 4 x 4 blocks, row by row. Returns the largest of them,
- * and their sum in *all. */
-static unsigned sad_blocks(const uint8_t *s, const uint8_t *r, int r_stride, int size, uint16_t *each, unsigned *all)
+/* How far a square of `size` samples (16 or 8) is from a picture, for
+ * each of its 4 x 4 blocks, row by row: in `each` the sum of the
+ * absolute differences, in `mean` the sum of the differences as they are
+ * (which is the block's DC value before it is quantised). Returns the
+ * largest of `each`, and their sum in *all. */
+static unsigned sad_blocks(const uint8_t *s, const uint8_t *r, int r_stride, int size, uint16_t *each, int16_t *mean,
+                           unsigned *all)
 {
     int blocks = size / 4;
     unsigned most = 0, total = 0;
     for (int by = 0; by < blocks; by++) {
-        unsigned sum[4] = { 0, 0, 0, 0 };
-        for (int y = 0; y < 4; y++) {
-            for (int x = 0; x < size; x++) {
-                int d = s[x] - r[x];
-                sum[x >> 2] += (unsigned)(d < 0 ? -d : d);
-            }
-            s += size;
-            r += r_stride;
-        }
         for (int bx = 0; bx < blocks; bx++) {
-            each[by * blocks + bx] = (uint16_t)sum[bx];
-            total += sum[bx];
-            if (sum[bx] > most) {
-                most = sum[bx];
+            const uint8_t *sp = s + bx * 4, *rp = r + bx * 4;
+            int plain = 0;
+            unsigned absolute = 0;
+            for (int y = 0; y < 4; y++) {
+                int d0 = sp[0] - rp[0], d1 = sp[1] - rp[1], d2 = sp[2] - rp[2], d3 = sp[3] - rp[3];
+                plain += d0 + d1 + d2 + d3;
+                absolute += (unsigned)((d0 < 0 ? -d0 : d0) + (d1 < 0 ? -d1 : d1) + (d2 < 0 ? -d2 : d2) +
+                                       (d3 < 0 ? -d3 : d3));
+                sp += size;
+                rp += r_stride;
+            }
+            each[by * blocks + bx] = (uint16_t)absolute;
+            mean[by * blocks + bx] = (int16_t)plain;
+            total += absolute;
+            if (absolute > most) {
+                most = absolute;
             }
         }
+        s += 4 * size;
+        r += 4 * r_stride;
     }
     *all = total;
     return most;
+}
+
+/* Did a square not change, as far as can be told without its values?
+ * See STILL_NUM. For chroma (`size` 8) the means of its four blocks are
+ * what the 2 x 2 transform of the DC values starts from. */
+static bool still(const quant_t *q, int size, unsigned most, const int16_t *mean)
+{
+    if ((int32_t)most > q->still_sad) {
+        return false;
+    }
+    if (size == 16) {
+        for (int i = 0; i < 16; i++) {
+            if (mean[i] > q->zero_mean || mean[i] < -q->zero_mean) {
+                return false;
+            }
+        }
+        return true;
+    }
+    int32_t dc[4] = { mean[0], mean[1], mean[2], mean[3] };
+    hadamard2(dc);
+    for (int i = 0; i < 4; i++) {
+        if (dc[i] > q->zero_dc || dc[i] < -q->zero_dc) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /* ---- Intra prediction (8.3.3 and 8.3.4) -------------------------------- */
@@ -662,22 +764,73 @@ static unsigned sad_blocks(const uint8_t *s, const uint8_t *r, int r_stride, int
 enum { LUMA_V, LUMA_H, LUMA_DC, LUMA_PLANE };           /* Intra16x16PredMode */
 enum { CHROMA_DC, CHROMA_H, CHROMA_V, CHROMA_PLANE };   /* intra_chroma_pred_mode */
 
-/* A plane through the samples above and to the left: for a square of
- * `size` samples (16 luma, 8 chroma). */
-static void pred_plane(uint8_t *dst, int size, const uint8_t *top, const uint8_t *left, int corner)
+/* The three numbers of a plane through the samples above and to the
+ * left, for a square of `size` samples (16 luma, 8 chroma): the sample at
+ * (x, y) is (a + b * (x - size / 2 + 1) + c * (y - size / 2 + 1) + 16) >> 5. */
+static void plane_numbers(int size, const uint8_t *top, const uint8_t *left, int corner, int *a, int *b, int *c)
 {
     int half = size / 2, h = 0, v = 0;
     for (int i = 0; i < half; i++) {
         h += (i + 1) * (top[half + i] - (i == half - 1 ? corner : top[half - 2 - i]));
         v += (i + 1) * (left[half + i] - (i == half - 1 ? corner : left[half - 2 - i]));
     }
-    int a = 16 * (left[size - 1] + top[size - 1]);
-    int b = ((size == 16 ? 5 : 34) * h + 32) >> 6;
-    int c = ((size == 16 ? 5 : 34) * v + 32) >> 6;
+    *a = 16 * (left[size - 1] + top[size - 1]);
+    *b = ((size == 16 ? 5 : 34) * h + 32) >> 6;
+    *c = ((size == 16 ? 5 : 34) * v + 32) >> 6;
+}
+
+/* A plane through the samples above and to the left: for a square of
+ * `size` samples (16 luma, 8 chroma). */
+static void pred_plane(uint8_t *dst, int size, const uint8_t *top, const uint8_t *left, int corner)
+{
+    int half = size / 2, a, b, c;
+    plane_numbers(size, top, left, corner, &a, &b, &c);
     for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++) {
             *dst++ = clip255((a + b * (x - (half - 1)) + c * (y - (half - 1)) + 16) >> 5);
         }
+    }
+}
+
+/* The one value of the luma prediction "DC": the mean of the neighbours. */
+static int luma_dc(const edge_t *g)
+{
+    int sum = 0;
+    for (int i = 0; i < 16; i++) {
+        sum += (g->has_top ? g->top[0][i] : 0) + (g->has_left ? g->left[0][i] : 0);
+    }
+    return g->has_top && g->has_left ? (sum + 16) >> 5 : g->has_top || g->has_left ? (sum + 8) >> 4 : 128;
+}
+
+/* The four values of the chroma prediction "DC", one for each quarter:
+ * top left, top right, bottom left, bottom right. The two on the diagonal
+ * use both sides; the one at the top right prefers the line above, the
+ * one at the bottom left the column to the left. */
+static void chroma_dc(const edge_t *g, int plane, int v[4])
+{
+    const uint8_t *top = g->top[plane], *left = g->left[plane];
+    int t0 = top[0] + top[1] + top[2] + top[3], t1 = top[4] + top[5] + top[6] + top[7];
+    int l0 = left[0] + left[1] + left[2] + left[3], l1 = left[4] + left[5] + left[6] + left[7];
+    v[0] = v[1] = v[2] = v[3] = 128;
+    if (g->has_top && g->has_left) {
+        v[0] = (t0 + l0 + 4) >> 3;
+        v[3] = (t1 + l1 + 4) >> 3;
+    } else if (g->has_top) {
+        v[0] = (t0 + 2) >> 2;
+        v[3] = (t1 + 2) >> 2;
+    } else if (g->has_left) {
+        v[0] = (l0 + 2) >> 2;
+        v[3] = (l1 + 2) >> 2;
+    }
+    if (g->has_top) {
+        v[1] = (t1 + 2) >> 2;
+    } else if (g->has_left) {
+        v[1] = (l0 + 2) >> 2;
+    }
+    if (g->has_left) {
+        v[2] = (l1 + 2) >> 2;
+    } else if (g->has_top) {
+        v[2] = (t0 + 2) >> 2;
     }
 }
 
@@ -694,16 +847,7 @@ static void pred_luma(uint8_t *dst, int mode, const edge_t *g)
             memset(dst + y * 16, left[y], 16);
         }
     } else if (mode == LUMA_DC) {
-        int sum = 0, dc = 128;
-        for (int i = 0; i < 16; i++) {
-            sum += (g->has_top ? top[i] : 0) + (g->has_left ? left[i] : 0);
-        }
-        if (g->has_top && g->has_left) {
-            dc = (sum + 16) >> 5;
-        } else if (g->has_top || g->has_left) {
-            dc = (sum + 8) >> 4;
-        }
-        memset(dst, dc, 256);
+        memset(dst, luma_dc(g), 256);
     } else {
         pred_plane(dst, 16, top, left, g->corner[0]);
     }
@@ -724,32 +868,8 @@ static void pred_chroma(uint8_t *dst, int mode, const edge_t *g, int plane)
     } else if (mode == CHROMA_PLANE) {
         pred_plane(dst, 8, top, left, g->corner[plane]);
     } else {
-        /* Each quarter has its own value. The two on the diagonal use
-         * both sides; the one at the top right prefers the line above,
-         * the one at the bottom left the column to the left. */
-        int t0 = top[0] + top[1] + top[2] + top[3], t1 = top[4] + top[5] + top[6] + top[7];
-        int l0 = left[0] + left[1] + left[2] + left[3], l1 = left[4] + left[5] + left[6] + left[7];
-        int v[4] = { 128, 128, 128, 128 };      /* top left, top right, bottom left, bottom right */
-        if (g->has_top && g->has_left) {
-            v[0] = (t0 + l0 + 4) >> 3;
-            v[3] = (t1 + l1 + 4) >> 3;
-        } else if (g->has_top) {
-            v[0] = (t0 + 2) >> 2;
-            v[3] = (t1 + 2) >> 2;
-        } else if (g->has_left) {
-            v[0] = (l0 + 2) >> 2;
-            v[3] = (l1 + 2) >> 2;
-        }
-        if (g->has_top) {
-            v[1] = (t1 + 2) >> 2;
-        } else if (g->has_left) {
-            v[1] = (l0 + 2) >> 2;
-        }
-        if (g->has_left) {
-            v[2] = (l1 + 2) >> 2;
-        } else if (g->has_top) {
-            v[2] = (t0 + 2) >> 2;
-        }
+        int v[4];
+        chroma_dc(g, plane, v);
         for (int y = 0; y < 8; y++) {
             memset(dst + y * 8, v[(y >> 2) * 2], 4);
             memset(dst + y * 8 + 4, v[(y >> 2) * 2 + 1], 4);
@@ -757,53 +877,82 @@ static void pred_chroma(uint8_t *dst, int mode, const edge_t *g, int plane)
     }
 }
 
+static int absolute(int v)
+{
+    return v < 0 ? -v : v;
+}
+
 /* The best of the luma predictions that the neighbours allow, by the sum
- * of absolute differences. It is left in e->pred. Returns the mode. */
+ * of absolute differences. All four are measured in one pass over the
+ * samples, on every second line, which is enough to choose by; only the
+ * best one is then made, in e->pred. Returns the mode, and in *cost its
+ * sum as it would be over all lines. */
 static int choose_luma(h264e_t *e, const edge_t *g, unsigned *cost)
 {
+    const uint8_t *top = g->top[0], *left = g->left[0];
     const bool can[4] = { g->has_top, g->has_left, true, g->has_corner };
-    int best = LUMA_DC, made = -1;
-    unsigned best_sad = ~0u;
-    for (int mode = 0; mode < 4; mode++) {
-        if (can[mode]) {
-            pred_luma(e->pred, mode, g);
-            made = mode;
-            unsigned s = sad(e->src, e->pred, 256);
-            if (s < best_sad) {
-                best_sad = s;
-                best = mode;
-            }
+    unsigned sum[4] = { 0, 0, 0, 0 };
+    int dc = luma_dc(g), a = 0, b = 0, c = 0;
+    if (g->has_corner) {
+        plane_numbers(16, top, left, g->corner[0], &a, &b, &c);
+    }
+    for (int y = 0; y < 16; y += 2) {
+        const uint8_t *s = e->src + y * 16;
+        int l = left[y], p = a + c * (y - 7) - 7 * b + 16;
+        for (int x = 0; x < 16; x++) {
+            int v = s[x];
+            sum[LUMA_V] += (unsigned)absolute(v - top[x]);
+            sum[LUMA_H] += (unsigned)absolute(v - l);
+            sum[LUMA_DC] += (unsigned)absolute(v - dc);
+            sum[LUMA_PLANE] += (unsigned)absolute(v - clip255(p >> 5));
+            p += b;
         }
     }
-    if (made != best) {
-        pred_luma(e->pred, best, g);
+    int best = LUMA_DC;
+    for (int mode = 0; mode < 4; mode++) {
+        if (can[mode] && sum[mode] < sum[best]) {
+            best = mode;
+        }
     }
-    *cost = best_sad;
+    pred_luma(e->pred, best, g);
+    *cost = sum[best] * 2;
     return best;
 }
 
-/* The same for the two chroma planes, which share one mode. */
+/* The same for the two chroma planes, which share one mode, on all of
+ * their lines. */
 static int choose_chroma(h264e_t *e, const edge_t *g)
 {
     const bool can[4] = { true, g->has_left, g->has_top, g->has_corner };
-    int best = CHROMA_DC, made = -1;
-    unsigned best_sad = ~0u;
-    for (int mode = 0; mode < 4; mode++) {
-        if (can[mode]) {
-            pred_chroma(e->pred + 256, mode, g, 1);
-            pred_chroma(e->pred + 320, mode, g, 2);
-            made = mode;
-            unsigned s = sad(e->src + 256, e->pred + 256, 128);
-            if (s < best_sad) {
-                best_sad = s;
-                best = mode;
+    unsigned sum[4] = { 0, 0, 0, 0 };
+    for (int plane = 1; plane <= 2; plane++) {
+        const uint8_t *top = g->top[plane], *left = g->left[plane];
+        int dc[4], a = 0, b = 0, c = 0;
+        chroma_dc(g, plane, dc);
+        if (g->has_corner) {
+            plane_numbers(8, top, left, g->corner[plane], &a, &b, &c);
+        }
+        for (int y = 0; y < 8; y++) {
+            const uint8_t *s = e->src + 192 + plane * 64 + y * 8;
+            int l = left[y], p = a + c * (y - 3) - 3 * b + 16;
+            for (int x = 0; x < 8; x++) {
+                int v = s[x];
+                sum[CHROMA_DC] += (unsigned)absolute(v - dc[(y >> 2) * 2 + (x >> 2)]);
+                sum[CHROMA_H] += (unsigned)absolute(v - l);
+                sum[CHROMA_V] += (unsigned)absolute(v - top[x]);
+                sum[CHROMA_PLANE] += (unsigned)absolute(v - clip255(p >> 5));
+                p += b;
             }
         }
     }
-    if (made != best) {
-        pred_chroma(e->pred + 256, best, g, 1);
-        pred_chroma(e->pred + 320, best, g, 2);
+    int best = CHROMA_DC;
+    for (int mode = 0; mode < 4; mode++) {
+        if (can[mode] && sum[mode] < sum[best]) {
+            best = mode;
+        }
     }
+    pred_chroma(e->pred + 256, best, g, 1);
+    pred_chroma(e->pred + 320, best, g, 2);
     return best;
 }
 
@@ -811,6 +960,9 @@ static int choose_chroma(h264e_t *e, const edge_t *g)
  * from. dst: where it lies in the kept picture, if there is one. */
 static void edges(const h264e_t *e, int mb_x, uint8_t *const dst[3], const int stride[3], edge_t *g)
 {
+    /* Where there is no neighbour the samples are never used for a
+     * prediction, but the choice between predictions reads them. */
+    memset(g, 128, sizeof(*g));
     if (e->cfg.reference) {
         /* Every neighbour in the picture will do: the decoder has it. */
         g->has_top = e->row > 0;
@@ -860,10 +1012,14 @@ static bool luma_intra(h264e_t *e)
         int n = 0;
         forward4(e->src + BLK_Y[blk] * 16 + BLK_X[blk], 16, e->pred + BLK_Y[blk] * 16 + BLK_X[blk], 16, y);
         dc[BLK_Y[blk] + BLK_X[blk] / 4] = y[0];
-        lv[0] = 0;
-        for (int i = 1; i < 16; i++) {
-            lv[i] = (int16_t)quant(y[ZZ[i]], q->mf[CLASS[ZZ[i]]], q->f_intra, q->qbits);
-            n += lv[i] != 0;
+        if (all_zero(y, q->dead_intra, 1)) {
+            memset(lv, 0, 16 * sizeof(lv[0]));
+        } else {
+            lv[0] = 0;
+            for (int i = 1; i < 16; i++) {
+                lv[i] = (int16_t)quant(y[ZZ[i]], q->mf[CLASS[ZZ[i]]], q->f_intra, q->qbits);
+                n += lv[i] != 0;
+            }
         }
         e->cnt[blk] = (uint8_t)n;
         any = any || n > 0;
@@ -922,9 +1078,13 @@ static int luma_inter(h264e_t *e, const uint8_t *ref, int stride, const uint16_t
         } else {
             int32_t y[16];
             forward4(e->src + BLK_Y[blk] * 16 + BLK_X[blk], 16, ref + BLK_Y[blk] * stride + BLK_X[blk], stride, y);
-            for (int i = 0; i < 16; i++) {
-                lv[i] = (int16_t)quant(y[ZZ[i]], q->mf[CLASS[ZZ[i]]], q->f_inter, q->qbits);
-                n += lv[i] != 0;
+            if (all_zero(y, q->dead_inter, 0)) {
+                memset(lv, 0, 16 * sizeof(lv[0]));
+            } else {
+                for (int i = 0; i < 16; i++) {
+                    lv[i] = (int16_t)quant(y[ZZ[i]], q->mf[CLASS[ZZ[i]]], q->f_inter, q->qbits);
+                    n += lv[i] != 0;
+                }
             }
         }
         e->cnt[blk] = (uint8_t)n;
@@ -932,14 +1092,13 @@ static int luma_inter(h264e_t *e, const uint8_t *ref, int stride, const uint16_t
             score[blk >> 2] += worth(lv, 0);
         }
     }
-    /* A few lonely ones cost more bits than the eye gains from them: a
-     * quarter that is worth less than 4 is dropped, and so is a whole
-     * macroblock that is worth less than 6. */
+    /* A quarter that is not worth its bits is dropped, and so is the
+     * whole luma (DROP_QUARTER, DROP_LUMA). */
     for (int i = 0; i < 4; i++) {
         all += score[i];
     }
     for (int i = 0; i < 4; i++) {
-        if (score[i] < 4 || all < 6) {
+        if (score[i] < DROP_QUARTER || all < DROP_LUMA) {
             for (int blk = i * 4; blk < i * 4 + 4; blk++) {
                 if (e->cnt[blk] != 0) {
                     memset(e->lev[blk], 0, 16 * sizeof(e->lev[0][0]));
@@ -974,7 +1133,7 @@ static int chroma(h264e_t *e, const uint8_t *pu, const uint8_t *pv, int stride, 
             forward4(s + by * 8 + bx, 8, p + by * stride + bx, stride, y);
             dc[b] = y[0];
             lv[0] = 0;
-            if (inter && each[c * 4 + b] <= q->zero_sad) {
+            if ((inter && each[c * 4 + b] <= q->zero_sad) || all_zero(y, inter ? q->dead_inter : q->dead_intra, 1)) {
                 memset(lv, 0, 16 * sizeof(lv[0]));
             } else {
                 for (int i = 1; i < 16; i++) {
@@ -989,8 +1148,8 @@ static int chroma(h264e_t *e, const uint8_t *pu, const uint8_t *pv, int stride, 
             }
         }
         /* As for the luma: a plane of an inter macroblock whose values
-         * are worth less than 7 keeps its DC values only. */
-        if (inter && score < 7) {
+         * are not worth their bits keeps its DC values only (DROP_CHROMA). */
+        if (inter && score < DROP_CHROMA) {
             for (int b = 0; b < 4; b++) {
                 if (e->cnt[16 + c * 4 + b] != 0) {
                     memset(e->lev[16 + c * 4 + b], 0, 16 * sizeof(e->lev[0][0]));
@@ -1236,6 +1395,7 @@ static void encode_mb(h264e_t *e, const uint8_t *strip, int lines, int mb_x)
     edge_t g;
     kind_t kind = MB_INTRA;
     uint16_t each_y[16], each_c[8];
+    int16_t mean_y[16], mean_c[8];
     unsigned sad_y = 0;
     bool have_luma = false;         /* the luma prediction is chosen and in e->pred */
     int luma_mode = LUMA_DC, chroma_mode = CHROMA_DC, cbp = 0;
@@ -1261,12 +1421,12 @@ static void encode_mb(h264e_t *e, const uint8_t *strip, int lines, int mb_x)
     /* What kind of macroblock? */
     if (!e->key && ref) {
         unsigned sad_u, sad_v;
-        unsigned most_y = sad_blocks(e->src, dst[0], stride[0], 16, each_y, &sad_y);
-        unsigned most_u = sad_blocks(e->src + 256, dst[1], stride[1], 8, each_c, &sad_u);
-        unsigned most_v = sad_blocks(e->src + 320, dst[2], stride[2], 8, each_c + 4, &sad_v);
-        if ((int32_t)most_y <= e->qy.zero_sad && (int32_t)most_u <= e->qc.zero_sad &&
-            (int32_t)most_v <= e->qc.zero_sad && (int32_t)sad_u <= e->qc.zero_dc && (int32_t)sad_v <= e->qc.zero_dc) {
-            kind = MB_SKIP;         /* every value would be zero */
+        unsigned most_y = sad_blocks(e->src, dst[0], stride[0], 16, each_y, mean_y, &sad_y);
+        unsigned most_u = sad_blocks(e->src + 256, dst[1], stride[1], 8, each_c, mean_c, &sad_u);
+        unsigned most_v = sad_blocks(e->src + 320, dst[2], stride[2], 8, each_c + 4, mean_c + 4, &sad_v);
+        if (still(&e->qy, 16, most_y, mean_y) && still(&e->qc, 8, most_u, mean_c) &&
+            still(&e->qc, 8, most_v, mean_c + 4)) {
+            kind = MB_SKIP;
         } else {
             kind = MB_INTER;
             if (sad_y > INTRA_TRY) {

@@ -19,7 +19,7 @@ Several apps on one board, with a choice of which one boots.
 ### More boards
 - Run the tests on an ESP32-S3-DevKitC-1. `boards/esp32s3_devkitc` builds and has not been on hardware.
 - A board folder for ESP32-WROVER (PSRAM), and a first try with a RISC-V chip.
-- The S3 can also run Espressif's software H.264 encoder, which compresses.
+- The S3 can also run Espressif's software H.264 encoder, which compresses. The kit's own, `h264e`, should run there as it is, and with PSRAM it can keep the last picture at larger sizes.
 
 ### Protecting stored secrets
 - `app_data` is unencrypted: Wi-Fi password, keys and certificates can be read out of the flash chip.
@@ -85,6 +85,7 @@ Other work:
 - Viewers in a browser: Safari asks for byte ranges, which an endless stream cannot answer; Chrome plays the page at `/` only if its decoder accepts I_PCM. A page using Media Source Extensions would work in both.
 - A slow viewer slows every viewer, because pictures go straight from the pipeline to each connection. A small queue per viewer (dropping to the next key picture when it overflows) would separate them.
 - The stream over HTTPS (the kit's server can do TLS; about 28 KB of heap per viewer).
+- The encoder `h264e` has not run on a board: its on-device tests, its time for a picture and the pipeline with it are all to be measured. Left out of it, in the order of what they would gain: a search for motion (it needs the last picture twice, or a delay of some rows); the loop filter while the last picture is kept (the encoder would have to run it, a row behind); Intra 4x4 for key pictures with fine detail; a still cheaper skip for macroblocks that differ from the last picture only by what the quantiser rounded off (about 7,300 instructions each now, of which the samples' way into the macroblock and the differences take about half; to go lower without a guess, the encoder would need the source picture before as well); a rule for the quantiser that looks further than the last picture's size; several slices.
 - Changed squares are found with sums and a checksum per 16 x 16 square. With a real camera, tune `video.threshold` against sensor noise, and consider comparing 8 x 8 quarters.
 - 320 x 240 from the computer needs 154 KB per frame over Wi-Fi; send the computer's frames as 4:2:0 (a third smaller) or let the frame server send only changed strips, if that size is to be tested without a camera.
 - `tools/frame_server.py --source camera` (this computer's camera through ffmpeg's avfoundation input) is written but was not tried.

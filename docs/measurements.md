@@ -268,7 +268,18 @@ Tinted rows by the sensor's limits (`arducam_set_tune()`). 160 x 120 YUYV of a s
 
 At 320 x 240 (6 pictures each): 3.8 tinted rows a picture at `slow` 1 (31 a second, gain 2.8), 0.0 at `slow` 2 (15 a second, gain 1.3). Colour bars at 160 x 120 with `slow` 2 and 4 and at 320 x 240 with `slow` 2: no wrong top bit in 6 pictures each. Brightness: mean Y 85, 129 and 154 at `ae_level` -2, 0 and 2 (2 pictures each). White balance at `slow` 2, mean U and V: automatic 125 and 125; sunny 114 and 163; office 135 and 152; home 151 and 137 (2 pictures each, one lamp). JPEG 640 x 480: 31, 15 and 8 pictures a second at `slow` 1, 2 and 4, of 16.5 to 19 KB; at 8 a second the sensor's brightness reading was 29, against about 60 in the other runs, 3 s after the set-up, so the exposure had probably not settled; how long it needs was not measured. `camera_streamer` grew by 1280 bytes with these calls and its settings.
 
-**Not from the board:** the noise filter (`tnr`) on a computer, 30 December 2026, with pictures of 160 x 120 made there: a still scene with slopes, an edge and a thin line, Gaussian noise on every byte, 240 pictures measured after 60. The figures are the standard deviation of one byte over the pictures, as a mean over the bytes, and the shift of the mean.
+**Not from the board:** the encoder `h264e` on a computer, 31 December 2026 (`tools/h264e_check.py`, and for the sizes `tools/h264e_check.c` run by hand). Sizes in bytes for 20 pictures of 160 x 120, a key picture first, the last picture kept; dB is the luma PSNR against the source.
+
+| Pictures | `qp` 20 | `qp` 26 | `qp` 32 | Key picture at `qp` 26 |
+|---|---|---|---|---|
+| ffmpeg `testsrc2` (everything changes) | 61.8 KB, 48.3 dB | 43.5 KB, 42.6 dB | 30.2 KB, 36.9 dB | 3.0 KB |
+| ffmpeg `mandelbrot` (a zoom) | 43.0 KB, 43.7 dB | 27.0 KB, 38.8 dB | 15.4 KB, 33.9 dB | 3.3 KB |
+| eight different camera pictures, each a new scene (8 pictures, not 20) | 48.7 KB, 41.8 dB | 28.1 KB, 37.1 dB | 16.0 KB, 32.5 dB | 4.4 KB |
+| one camera picture 20 times, noise of 2 added to every sample | 10.9 KB, 41.0 dB | 5.2 KB at `qp` 24; 3.5 KB at `qp` 28 | | 4.6 KB at `qp` 24 |
+
+In the last row the pictures after the key picture took 110 to 537 bytes at `qp` 20, 8 to 107 at 24 and 5 to 18 at 28. The uncompressed stream needs 31 KB for every key picture of that size. Code for the ESP32: 15.0 KB at `-O2`, 12.8 KB at `-Os` (the object file of `h264e.c` alone, from the kit's compiler; no app was measured). Instructions for one macroblock on the computer (Arm, without vector instructions, counted by the system): 40,600 intra, 38,300 in a picture that pans, 7,300 in a still scene with the last picture kept and 2,900 without it. State: 1.9 KB besides the memory named in [video.md](video.md#h264-with-compression).
+
+**Also not from the board:** the noise filter (`tnr`) on a computer, 30 December 2026, with pictures of 160 x 120 made there: a still scene with slopes, an edge and a thin line, Gaussian noise on every byte, 240 pictures measured after 60. The figures are the standard deviation of one byte over the pictures, as a mean over the bytes, and the shift of the mean.
 
 | Noise in, Y and U/V | Out, Y | Out, U/V | Shift of the mean |
 |---|---|---|---|

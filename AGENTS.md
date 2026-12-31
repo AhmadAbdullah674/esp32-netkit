@@ -109,6 +109,7 @@ The `*_esp.c` files put Espressif's implementations behind the same calls. They 
 ## Testing
 
 - Tests run on the ESP32 only. There is no host build, and a passing build is not a passing test. If no board is attached, build the affected apps and say plainly that nothing was run on hardware.
+- One exception adds to that and replaces nothing: after a change to `components/h264e` or to the video pipeline, run `python3 tools/h264e_check.py` and `python3 tools/h264e_pipeline_check.py`. They build the encoder for the computer and decode its streams with ffmpeg, which must show the pictures the encoder expects. If a stream changes on purpose, renew the checksums in `app_tests/main/test_h264e.c` only after both pass.
 - Put a test in `app_tests/main/test_<component>.c`. Network code is tested there against a server on the board itself, through 127.0.0.1. Put a test in `app_tests/integration/` only if it cannot work that way.
 - A change to a component is done when `./run.sh app_tests test` passes; a change to a network component also needs `./run.sh integration`.
 - After a change to `tools/kit.cmake`, `tools/kit_tls_check.cmake`, `tools/tls_users.py` or the TLS components (`net_tls`, the `*_esp.c` variants), run `./run.sh integration tls-check`. It needs no board and passes only if the forbidden build is stopped by the check and leaves no firmware.

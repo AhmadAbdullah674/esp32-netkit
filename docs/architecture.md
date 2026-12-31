@@ -15,7 +15,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 
 ## Layers
 
-1. **Portable core:** pure C without operating system or ESP-IDF calls (`h264_ipcm`, `fmp4`, `video`).
+1. **Portable core:** pure C without operating system or ESP-IDF calls (`h264_ipcm`, `h264e`, `fmp4`, `video`).
 2. **Port layer:** one header for each part of the platform, with ESP-IDF as the only implementation: `osal.h` (tasks with core pinning, mutexes, queues, time), `net_socket.h` (DNS, TCP, UDP), `storage.h` (settings and files), `net_wifi.h`, `frame_src.h`. mbedTLS is used directly, behind `net_tls.h`.
 3. **Protocols** on top of `net_conn`, one connection type for plain TCP and TLS (open, accept, send, receive, close).
 4. **Apps** call only these headers and never `xTaskCreate` or `esp_*` functions directly.
@@ -44,6 +44,7 @@ This page says how the kit is put together and why. Protocol details are in [net
 | `tnr` | `tnr_init()`, `tnr_begin()`, `tnr_feed()` | less noise in YUYV pictures: each byte is mixed with the same byte of the picture before, in place, as the bytes pass. Portable C, no allocation; the caller gives it memory for one picture. `arducam` uses it for pictures up to 160 x 120 |
 | `frame_src` | `frame_src_synth()`, `frame_src_http()`, `frame_src_camera()` | where frames come from: a test pattern, a computer, the Arducam |
 | `h264_ipcm` | `h264_slice_head()`, `h264_mb_gap()`, `h264_key_picture_size()` | the bits of an uncompressed H.264 stream |
+| `h264e` | `h264e_init()`, `h264e_begin()`, `h264e_rows()`, `h264e_end()` | an H.264 encoder that compresses: Baseline, Intra 16x16, differences from the last picture without a search for motion, CAVLC. Portable C, no allocation; the caller gives it its memory. Checked against ffmpeg on a computer, not yet run on a board ([video.md](video.md#h264-with-compression)) |
 | `fmp4` | `fmp4_init_segment()`, `fmp4_fragment_head()` | MP4 boxes |
 | `video` | `video_pipeline_create()`, `video_pipeline_step()`, `video_sink_t` | frames to stream; full picture or changes |
 | `stream_http` | `stream_http_sink()`, `stream_http_handler()` | serving the stream to players |

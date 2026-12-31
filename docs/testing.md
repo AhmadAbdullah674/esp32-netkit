@@ -2,6 +2,8 @@
 
 Tests run on the ESP32 only. There is no build of the kit for the computer. Programs on the computer, such as ffmpeg and curl, are used as the other end of a connection or to inspect what the board produced.
 
+One part has a check on the computer besides: the H.264 encoder `h264e`, whose output only a decoder can judge. `python3 tools/h264e_check.py` builds it with the computer's C compiler and decodes what it writes with ffmpeg, which must show, byte for byte, the pictures the encoder expects ([video.md](video.md#h264-with-compression)); `python3 tools/h264e_pipeline_check.py` does the same for the whole pipeline with that encoder, up to the MP4 file. Run both after a change to `components/h264e` or to the pipeline. They need no board and are no test on it: the ESP32's compiler, speed and memory are not in them.
+
 | Project | Command | Needs |
 |---|---|---|
 | `app_tests/` | `./run.sh app_tests test` | the board; Wi-Fi credentials on it for the Wi-Fi tests, which are otherwise reported as ignored |
@@ -27,7 +29,7 @@ What has run on hardware, and what has not.
 | `camera_streamer video-check` | passes: 92 of 92 pictures the same |
 | Examples 01 to 13 and `camera_streamer` | built without a warning, flashed and run |
 
-The tests named `arducam:`, `cam3a:` and `tnr:` in `app_tests` are newer than that run and have not run on the board. Those of `cam3a` and `tnr` need no camera and pass on a computer (30 December 2026: both components and their two test files built there with a stand-in for Unity's `TEST_CASE`, with address and undefined-behaviour checking on; that build is not in the repo). Six of the `arducam` tests need the camera's answers and are ignored without one; two of them are for the driver's limits for JPEG and for `arducam_capture_start()` with `arducam_capture_wait()`. What to check with a camera is listed in [video.md](video.md#noise-flicker-and-exposure-written-not-yet-run-on-a-camera).
+The tests named `arducam:`, `cam3a:`, `tnr:` and `h264e:` in `app_tests`, and those of the pipeline with the compressing encoder, are newer than that run and have not run on the board. Those of `h264e` compare the streams the board makes with checksums of streams that ffmpeg decoded on a computer. Those of `cam3a` and `tnr` need no camera and pass on a computer (30 December 2026: both components and their two test files built there with a stand-in for Unity's `TEST_CASE`, with address and undefined-behaviour checking on; that build is not in the repo). Six of the `arducam` tests need the camera's answers and are ignored without one; two of them are for the driver's limits for JPEG and for `arducam_capture_start()` with `arducam_capture_wait()`. What to check with a camera is listed in [video.md](video.md#noise-flicker-and-exposure-written-not-yet-run-on-a-camera).
 
 These are the results of one run of everything on 19 December 2026, with ESP-IDF v6.0.3. The Espressif variants were not part of it; their last run is described [below](#espressif-variants).
 
