@@ -27,8 +27,12 @@ What the board asks for:
 With --check SECONDS this is also a test: the board's stream
 (http://<board>:8080/stream.mp4) is recorded for that long and decoded
 with ffmpeg, and every picture is compared with the frames that were
-handed out. The video is not compressed, so they must be the same, sample
-for sample. Exit code 0 if they are.
+handed out. With the board's plain codec (video.codec plain) the video is
+not compressed, so they must be the same, sample for sample. With the
+compressed codec they cannot be: every picture must then be close to the
+frame it resembles most, 30 dB or better in brightness (PSNR). Which rule
+applies is taken from the board's /stats page, or from the recording
+itself if the page does not say. Exit code 0 if the rule held.
 
 With --serial PORT as well, the board is prepared first: it is restarted,
 told through its setup prompt to fetch its frames here (setting
@@ -39,6 +43,7 @@ for its first frame, which it does only while somebody is watching.
 
 import argparse
 import hashlib
+import math
 import shutil
 import signal
 import socket
@@ -47,11 +52,13 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 BOARD_PORT = 8080
 LONG_POLL_S = 1.0
+PSNR_MIN = 30.0             # dB: how close a compressed picture must be to its frame, in brightness
 
 
 class Frames:
@@ -64,7 +71,7 @@ class Frames:
         self.number = 0
         self.data = b''
         self.ended = False
-        self.sent = {}              # hash of the picture the board should make -> frame number
+        self.sent = {}              # frame number -> the picture the board should make of it (yuv420p)
         self.sent_count = 0
         self.keep_sent = False
         self.jpeg = b''             # the newest frame as a JPEG picture, for /preview.mjpeg
@@ -95,13 +102,14 @@ class Frames:
         with self.cond:
             self.sent_count += 1
             if self.keep_sent:
-                self.sent[hashlib.sha1(expected_picture(data, self.width, self.height)).digest()] = number
+                self.sent[number] = expected_picture(data, self.width, self.height)
 
 
 def expected_picture(frame, width, height):
     """What the board's decoded picture must be for this frame, as yuv420p:
     the luma as it is, each colour sample the mean of two lines, and 1 in
-    place of 0 (video_pipeline.c, mb_from_yuyv)."""
+    place of 0 (video_pipeline.c, mb_from_yuyv). That is the plain codec;
+    the compressed one comes close to it."""
     line = width * 2
     y = frame[0::2].replace(b'\x00', b'\x01')
     u, v = bytearray(), bytearray()
@@ -316,6 +324,21 @@ def prepare_board(port, source_url):
     return None, None
 
 
+def board_codec(address):
+    """Which codec the board says it runs, from the line "codec=" of its
+    /stats page: 'plain' or 'h264'. Firmware from before there were two has
+    no such line and is 'plain'. None if the page cannot be fetched."""
+    try:
+        with urllib.request.urlopen('http://%s:%d/stats' % (address, BOARD_PORT), timeout=5) as reply:
+            text = reply.read().decode(errors='replace')
+    except (OSError, ValueError):
+        return None
+    for line in text.splitlines():
+        if line.startswith('codec='):
+            return line[len('codec='):].strip()
+    return 'plain'
+
+
 def check_stream(frames, seconds):
     """Record the board's stream, decode it, compare with what was handed out."""
     if frames.board is None:
@@ -348,21 +371,58 @@ def check_stream(frames, seconds):
             return False
         with frames.cond:
             sent = dict(frames.sent)
-        return compare_recording(mp4, sent, frames.width, frames.height, seconds)
+        return compare_recording(mp4, sent, frames.width, frames.height, seconds, board_codec(frames.board))
 
 
-def compare_recording(mp4, sent, width, height, seconds):
+def luma_psnr(a, b):
+    """How close two pictures are in brightness, in dB:
+    10 * log10(255^2 / mean squared error). 99 if they are the same."""
+    error = sum((p - q) * (p - q) for p, q in zip(a, b))
+    return 99.0 if error == 0 else 10 * math.log10(65025.0 * len(a) / error)
+
+
+def closest_frames(pictures, sent, width, height):
+    """For every decoded picture: (luma PSNR, frame number) of the
+    handed-out frame it is closest to. The frame is looked for with a few
+    hundred samples of each picture, and the three best candidates are
+    then compared in full; comparing every picture with every frame in
+    full would take minutes in Python."""
+    luma = width * height
+    step = max(4, width // 20)
+
+    def samples(picture):
+        return b''.join(picture[row * width:(row + 1) * width:step] for row in range(0, height, step))
+
+    small = [(number, samples(frame)) for number, frame in sorted(sent.items())]
+    result = []
+    for picture in pictures:
+        mine = samples(picture)
+        near = sorted((sum((p - q) * (p - q) for p, q in zip(mine, theirs)), number)
+                      for number, theirs in small)[:3]
+        result.append(max((luma_psnr(picture[:luma], sent[number][:luma]), number) for _, number in near))
+    return result
+
+
+def compare_recording(mp4, sent, width, height, seconds, codec=None):
     """Decode a recording of the board's stream and compare its pictures
-    with `sent` (hash of the expected picture -> frame number)."""
+    with `sent` (frame number -> the picture expected for that frame, as
+    expected_picture() gives it). codec: 'plain' (every picture must be
+    the same as a frame's), 'h264' (compressed: every picture must be
+    close to a frame's), or None to go by the recording: pictures that are
+    the same as their frames are not compressed."""
     picture = width * height * 3 // 2
     with tempfile.TemporaryDirectory() as tmp:
         yuv = tmp + '/stream.yuv'
-        # Any complaint from the decoder is a failure.
+        # Any complaint from the decoder is a failure. No -pix_fmt: the
+        # samples are wanted as they are in the stream, whatever range of
+        # values the stream says they have.
         got = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-nostdin', '-y',
-                              '-i', mp4, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', yuv],
+                              '-i', mp4, '-f', 'rawvideo', yuv],
                              capture_output=True, text=True)
-        if got.returncode != 0 or got.stderr.strip():
-            print('VIDEO CHECK FAILED: ffmpeg did not decode the stream cleanly:\n' + got.stderr.strip())
+        complaints = '\n'.join(line for line in got.stderr.split('\n')
+                               if line.strip() and 'deprecated pixel format' not in line)
+        if got.returncode != 0 or complaints:
+            print('VIDEO CHECK FAILED: ffmpeg did not decode the stream cleanly:\n' + complaints)
             return False
         with open(yuv, 'rb') as f:
             decoded = f.read()
@@ -377,16 +437,30 @@ def compare_recording(mp4, sent, width, height, seconds):
     keys = sum(1 for _, flags in packets if flags.startswith('K'))
 
     count = len(decoded) // picture
-    same = sum(1 for i in range(count)
-               if hashlib.sha1(decoded[i * picture:(i + 1) * picture]).digest() in sent)
+    pictures = [decoded[i * picture:(i + 1) * picture] for i in range(count)]
+    hashes = set(hashlib.sha1(frame).digest() for frame in sent.values())
+    same = sum(1 for p in pictures if hashlib.sha1(p).digest() in hashes)
     print('Stream: %s' % stream_info)
     if sizes:
         print('Pictures: %d in %d s (%.1f a second), %d key pictures, %d bytes on average, %.0f kbit/s'
               % (count, seconds, count / seconds, keys, sum(sizes) // len(sizes), sum(sizes) * 8 / seconds / 1000))
-    print('Compared with the frames handed out: %d the same, %d not' % (same, count - same))
-    # A picture can differ for a good reason: more changed than fits in a
-    # picture of changes, and the rest follows in the next one. Not most of them.
-    ok = count >= 3 and same >= count * 0.8 and stream_info.startswith('h264,')
+    if codec not in ('plain', 'h264'):
+        codec = 'plain' if same >= count * 0.8 else 'h264'
+    if codec == 'plain':
+        print('Compared with the frames handed out: %d the same, %d not' % (same, count - same))
+        # A picture can differ for a good reason: more changed than fits in a
+        # picture of changes, and the rest follows in the next one. Not most of them.
+        ok = count >= 3 and same >= count * 0.8 and stream_info.startswith('h264,')
+    elif not sent or count == 0:
+        print('Compared with the frames handed out: %d pictures, %d frames, nothing to compare'
+              % (count, len(sent)))
+        ok = False
+    else:
+        close = [db for db, _ in closest_frames(pictures, sent, width, height)]
+        print('Compared with the frames handed out (compressed video: each picture with the frame it is '
+              'closest to):\n  %d pictures, %d the same; brightness PSNR lowest %.1f dB, mean %.1f dB; '
+              'at least %.0f dB is demanded' % (count, same, min(close), sum(close) / count, PSNR_MIN))
+        ok = count >= 3 and min(close) >= PSNR_MIN and stream_info.startswith('h264,')
     print('VIDEO CHECK %s' % ('PASSED' if ok else 'FAILED'))
     return ok
 
