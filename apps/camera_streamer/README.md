@@ -3,10 +3,13 @@
 Live video from the board that a normal player can play while it is being made:
 
 ```
-frames  ->  4:2:0 macroblocks  ->  H.264 without compression  ->  fragmented MP4  ->  HTTP
+frames  ->  4:2:0 macroblocks  ->  H.264, compressed or not  ->  fragmented MP4  ->  HTTP
 ```
 
-The ESP32 has no H.264 encoder and no room for one. H.264 also lets a picture be sent as plain samples ("I_PCM"), and every decoder must accept that, so the board writes a valid H.264 stream without compressing anything. Between full pictures it sends only the 16 x 16 pixel squares that changed, and marks the rest "skip".
+The ESP32 has no hardware that encodes H.264. The pipeline writes it in one of two ways, chosen with the setting `video.codec`:
+
+- `h264`, the default: the kit's own small encoder (`components/h264e`) compresses the pictures. A key picture is predicted from itself; in the pictures between, a 16 x 16 pixel square that did not change is left out, and one that changed is sent as its difference from the last picture. **This codec was checked on a computer only:** the same C code ran there, and ffmpeg decoded its streams to the pictures the encoder expects (`tools/h264e_check.py` for the encoder, `tools/h264e_pipeline_check.py` for the pipeline around it). It has not run on a board: how many pictures a second the ESP32 reaches with it, and how much memory and stack it takes there, is not known.
+- `plain`: H.264 also lets a picture be sent as plain samples ("I_PCM"), and every decoder must accept that, so the board writes a valid H.264 stream without compressing anything. Between full pictures it sends only the squares that changed, and marks the rest "skip". This is the codec that ran on the board; every figure under [Numbers](#numbers) is from it. `./run.sh camera_streamer set video.codec plain` selects it.
 
 Frames come from the board's own test pattern, from a computer that makes them with ffmpeg and hands them out over HTTP, or from a camera (an Arducam Mini 2MP Plus). The pipeline is the same for all three. The camera can also compress its pictures to JPEG itself; the board then serves them as an MJPEG stream, without the pipeline.
 
@@ -24,13 +27,15 @@ STREAM READY http://192.168.x.x:8080/stream.mp4
 video: test pattern, 160 x 120, 5 frames a second
 ```
 
+A line that names the codec follows, `video: codec h264 (compressed), video.qp not set, video.kbps not set, only what changed between key pictures` with the defaults. The output above was captured from a board before that line existed.
+
 Watch it on a computer in the same network:
 
 ```
 ffplay -fflags nobuffer http://192.168.x.x:8080/stream.mp4
 ```
 
-VLC works too (Open Network). `http://192.168.x.x:8080/` is a page with the video in it, and `/stats` shows counters and memory. For the camera's own streams it also shows where the time of the last picture went: `wait_ms` until the sensor had made it, `read_ms` reading it from the camera, `send_ms` sending it.
+VLC works too (Open Network). `http://192.168.x.x:8080/` is a page with the video in it, and `/stats` shows counters and memory, and for the pipeline the codec (`codec=`) and the quantiser of the last compressed picture (`qp=`). For the camera's own streams it also shows where the time of the last picture went: `wait_ms` until the sensor had made it, `read_ms` reading it from the camera, `send_ms` sending it.
 
 ## The camera
 
@@ -47,7 +52,7 @@ Restart the board after either.
 | | `camera` | `camera-mjpeg` | `camera-raw` |
 |---|---|---|---|
 | The sensor sends | uncompressed pictures (YUYV) | JPEG pictures | uncompressed pictures (YUYV) |
-| The board | turns them into H.264 without compression, as for the other sources | carries the bytes from the camera to the viewer | carries the bytes from the camera to the viewer |
+| The board | turns them into H.264, as for the other sources (`video.codec`) | carries the bytes from the camera to the viewer | carries the bytes from the camera to the viewer |
 | Stream | `/stream.mp4` | `/stream.mjpeg` | `/stream.yuv`: one picture after another, nothing between them |
 | One picture | | `/snapshot.jpg` | `/frame.yuv` |
 | In a browser | `/` if the browser accepts the stream | `/` | `/` (the page turns YUYV into colours itself) |
@@ -102,7 +107,10 @@ The board fetches one frame per request (`GET /frame?after=N`, raw YUYV, the for
 ./run.sh camera_streamer video-check 20
 ```
 
-This runs the frame server, restarts the board and tells it to fetch its frames from this computer, records the board's stream for 20 seconds, decodes it with ffmpeg and compares every picture with the frames that were handed out. Nothing is compressed, so they must be the same, sample for sample.
+This runs the frame server, restarts the board and tells it to fetch its frames from this computer, records the board's stream for 20 seconds, decodes it with ffmpeg and compares every picture with the frames that were handed out. Which comparison applies is read from the line `codec=` of the board's `/stats` page:
+
+- `plain`: nothing is compressed, so the pictures must be the same as the frames, sample for sample. The output below is from this codec.
+- `h264`: a compressed picture is close to its frame, not the same. Every picture is compared with the frame it is closest to and must reach 30 dB or more in brightness (PSNR); the lowest and the mean are printed. This comparison was tried on recordings made on a computer (`tools/h264e_pipeline_check.py`), not against a board.
 
 ```
 Frame server: testsrc, 160x120, 5 frames a second (1536 kbit/s), port 8090. Ctrl+C stops it.
@@ -114,7 +122,9 @@ Compared with the frames handed out: 94 the same, 0 not
 VIDEO CHECK PASSED
 ```
 
-A picture may differ for one good reason: more squares changed than a picture of changes has room for, so the rest follows in the next picture (a key picture). The check passes when at least 8 of 10 pictures are the same.
+With the plain codec a picture may differ for one good reason: more squares changed than a picture of changes has room for, so the rest follows in the next picture (a key picture). The check passes when at least 8 of 10 pictures are the same.
+
+The compressed codec can be checked without a board: `python3 tools/h264e_pipeline_check.py` runs the pipeline on this computer, from the board's test pattern and from ffmpeg's test pictures to `.mp4` files, and has ffmpeg decode them. It says nothing about the board's speed or memory.
 
 Options of the frame server can follow the seconds, for example `video-check 20 --size 320x240 --fps 3` or `video-check 20 --source testsrc2`.
 
@@ -174,17 +184,21 @@ Stored on the board with `./run.sh camera_streamer set KEY VALUE`; restart the b
 | `cam.warm` | `0` | with `cam.wb` `auto`: `0` makes white surfaces white without any colour, `1` to `4` leave them warmer, as phones show the light of a room's lamps |
 | `cam.jpegwb` | `1` | `camera-mjpeg` only: find the white balance on small uncompressed pictures before the JPEG pictures start (3 to 5 s), because in JPEG the board sees no pixels. `0`: the sensor's own white balance, as before |
 | `cam.ahead` | `1` | `camera-mjpeg` only: work one picture ahead. A JPEG of up to 40 KB is read into the board's memory whole, and the sensor makes the next picture while this one is sent. At 800 x 600 with `cam.slow` 2 the stream gave 7.1 to 7.4 pictures a second with it and 4.7 to 4.8 without (pictures of 22 to 28 KB, one viewer, `video.fps` 30). Takes 40 KB of memory. `0`: every picture goes from the camera straight to the viewer, as larger JPEGs always do |
-| `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole |
-| `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little |
+| `video.codec` | `h264` | `h264`: compressed by `components/h264e` (checked on a computer against ffmpeg, not yet run on a board). `plain`: every sample as it is, the codec all figures below were measured with |
+| `video.qp` | (not set) | `h264` only: how coarsely the pictures are quantised, `10` (fine, many bits) to `51` (coarse); 6 more halve the bits, roughly. Not set or `0`: the encoder's own value, 26. A value outside 10 to 51 stops the pipeline from starting; the board prints why |
+| `video.kbps` | (not set) | `h264` only: a rate to aim for, in kbit/s. The board turns it into a size for each picture (`video.kbps` * 125 / frames a second); while pictures are larger, the quantiser rises above `video.qp`, up to 44, and comes back when they are smaller. A key picture may take 4 times that size. Not set or `0`: `video.qp` always |
+| `video.skip` | `1` | send only what changed between key pictures; `0`: every picture whole (with `h264`: every picture a key picture) |
+| `video.threshold` | `0`; `3` for `camera` | how far a square's average may move before it counts as changed. A camera's noise moves every square a little. With `h264` it is used only where the encoder cannot keep the last picture (pictures larger than 160 x 120 with the memory it is given); where it can, the quantiser decides what is noise |
 
 ## How it is put together
 
 | Part | Where | Knows about |
 |---|---|---|
 | Frame source | `components/frame_src` (`frame_src.h`) | where frames come from: test pattern, HTTP, camera |
-| H.264 writer | `components/h264_ipcm` | bits only; pure C |
+| H.264 encoder | `components/h264e` | compresses: prediction, transform, codes; pure C, takes no memory by itself |
+| H.264 writer, plain | `components/h264_ipcm` | bits only; pure C |
 | MP4 writer | `components/fmp4` | boxes only; pure C |
-| Pipeline | `components/video` (`video_pipeline.h`) | source in, sink out; decides key picture or changes |
+| Pipeline | `components/video` (`video_pipeline.h`) | source in, sink out; decides key picture or changes, and gives the encoder its memory |
 | Sink | `components/video` (`video_sink.h`) | the interface for "where the stream goes" |
 | HTTP sink | `components/stream_http` | serves the stream to players |
 | Camera | `components/arducam` (`arducam.h`) | the Arducam's two buses, picture size and format, its picture memory |
@@ -194,7 +208,12 @@ To send the stream somewhere else, write another sink (four functions) and give 
 
 ## Numbers
 
-Sizes follow from the format:
+Everything in this section is the plain codec (`video.codec plain`). The compressed codec has not run on a board, so there is nothing measured to put beside it. What is known of it comes from a computer and from arithmetic:
+
+- Memory the pipeline asks for, calculated from the sizes in `video_pipeline.h`, not measured: about 46 KB at 160 x 120 (16 lines of the source 5 KB, the encoder with the last picture 33 KB, the buffer for one compressed picture 6.5 KB, 1 KB for the rest), against about 22 KB for the plain codec; about 45 KB at 320 x 240, where the encoder works without the last picture, because with it it would need 118 KB.
+- Sizes of the pictures, on a computer: `python3 tools/h264e_pipeline_check.py` prints them for the board's test pattern and for ffmpeg's test pictures, with the plain codec beside them.
+
+Sizes of the plain codec follow from the format:
 
 | | 160 x 120 | 320 x 240 |
 |---|---|---|

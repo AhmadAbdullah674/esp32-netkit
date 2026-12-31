@@ -4,7 +4,7 @@
 /*
  * camera_streamer - live video from this device, playable as it is made.
  *
- *     frames  ->  H.264 without compression  ->  fragmented MP4  ->  HTTP
+ *     frames  ->  H.264, compressed or not  ->  fragmented MP4  ->  HTTP
  *
  * Watch it from a computer on the same network:
  *
@@ -33,6 +33,17 @@
  * camera, video.skip (1: send only what changed between key pictures),
  * video.threshold (0: any change counts; 3 for the camera, whose noise
  * changes every picture a little).
+ *
+ * How the pipeline writes its pictures is the setting video.codec:
+ *
+ *     (not set), h264        compressed (components/h264e). video.qp sets
+ *                            how coarsely, 10 to 51 (not set: the
+ *                            encoder's own value), and video.kbps a rate
+ *                            to aim for (not set: none). Checked on a
+ *                            computer against ffmpeg; not yet run on a
+ *                            board.
+ *     plain                  every sample as it is (components/h264_ipcm),
+ *                            as before there was an encoder
  *
  * The pipeline does not know which source or which output it has: see
  * frame_src.h and video_sink.h. To send the stream somewhere
@@ -189,21 +200,60 @@ static void video_task(void *arg)
     }
     s_source = src->name;
 
-    /* A source on the network may not be up yet: keep trying. */
-    const video_config_t cfg = {
+    /* video.codec: compressed unless "plain" is asked for. */
+    char codec[8] = "h264";
+    storage_kv_get("video.codec", codec, sizeof(codec));
+    if (strcmp(codec, "h264") != 0 && strcmp(codec, "plain") != 0) {
+        printf("video: video.codec is \"%s\", which is neither h264 nor plain; using h264\n", codec);
+        strcpy(codec, "h264");
+    }
+    const bool compressed = strcmp(codec, "h264") == 0;
+    const int qp = storage_kv_get_int("video.qp", 0);
+    const int kbps = storage_kv_get_int("video.kbps", 0);
+    int fps = storage_kv_get_int("video.fps", 5);       /* for video.kbps, until the source has said its own */
+
+    video_config_t cfg = {
         .src = src,
         .sink = stream_http_sink(),
         .skip = storage_kv_get_int("video.skip", 1) != 0,
         /* A camera's noise changes every part of every picture a little. */
         .threshold = (uint8_t)storage_kv_get_int("video.threshold", strcmp(src->name, "camera") == 0 ? 3 : 0),
+        .codec = compressed ? VIDEO_CODEC_H264 : VIDEO_CODEC_PLAIN,
+        .qp = (uint8_t)(qp < 0 || qp > 255 ? 255 : qp),         /* the pipeline says what it accepts */
     };
-    while ((video = video_pipeline_create(&cfg)) == NULL) {
-        printf("video: cannot start (%s); trying again in 3 s\n", video_last_error());
-        osal_sleep_ms(3000);
-    }
     frame_info_t info;
-    video_pipeline_get_info(video, &info);
+    for (;;) {
+        /* video.kbps is a rate, and the encoder aims at a size for each picture. */
+        cfg.picture_bytes = compressed && kbps > 0 && fps > 0 ? (uint32_t)kbps * 125u / (uint32_t)fps : 0;
+        /* A source on the network may not be up yet: keep trying. */
+        while ((video = video_pipeline_create(&cfg)) == NULL) {
+            printf("video: cannot start (%s); trying again in 3 s\n", video_last_error());
+            osal_sleep_ms(3000);
+        }
+        video_pipeline_get_info(video, &info);
+        if (cfg.picture_bytes == 0 || info.fps == fps) {
+            break;
+        }
+        /* The source makes another number of frames a second than video.fps
+         * says (frames from a computer): aim at the size that goes with it. */
+        fps = info.fps;
+        video_pipeline_destroy(video);
+    }
     printf("video: %s, %u x %u, %u frames a second\n", src->name, info.width, info.height, info.fps);
+    if (compressed) {
+        char qp_text[16] = "not set", rate_text[48] = "not set";
+        if (qp != 0) {
+            snprintf(qp_text, sizeof(qp_text), "%d", qp);
+        }
+        if (cfg.picture_bytes != 0) {
+            snprintf(rate_text, sizeof(rate_text), "%d (%u bytes a picture)", kbps, (unsigned)cfg.picture_bytes);
+        }
+        printf("video: codec h264 (compressed), video.qp %s, video.kbps %s, %s\n", qp_text, rate_text,
+               cfg.skip ? "only what changed between key pictures" : "every picture a key picture");
+    } else {
+        printf("video: codec plain (not compressed), %s, video.threshold %u\n",
+               cfg.skip ? "only what changed between key pictures" : "every picture whole", cfg.threshold);
+    }
     s_video = video;
 
     uint32_t failures = 0;
@@ -241,7 +291,7 @@ static void page_index(http_req_t *req, void *arg)
 
 static void page_stats(http_req_t *req, void *arg)
 {
-    char text[400];
+    char text[448];
     video_stats_t st = { 0 };
     frame_info_t info = { 0 };
     diag_heap_t heap;
@@ -254,10 +304,13 @@ static void page_stats(http_req_t *req, void *arg)
     diag_get_heap(&heap);
     snprintf(text, sizeof(text),
              "source=%s\nwidth=%u\nheight=%u\nfps=%u\nviewers=%d\n"
+             "codec=%s\nqp=%u\n"
              "pictures=%u\nkey_pictures=%u\nbytes=%u\nlast_picture_bytes=%u\n"
              "parts_sent=%u\nparts_skipped=%u\nparts_held=%u\nsource_failures=%u\n"
              "heap_free=%u\nheap_lowest=%u\nheap_largest_block=%u\nuptime_ms=%u\n",
              s_source, info.width, info.height, info.fps, stream_http_viewers(),
+             /* qp: of the last compressed picture; 0 before the first one and with the plain codec. */
+             s_video == NULL ? "none" : st.codec == VIDEO_CODEC_H264 ? "h264" : "plain", (unsigned)st.last_qp,
              (unsigned)st.pictures, (unsigned)st.key_pictures, (unsigned)st.bytes, (unsigned)st.last_bytes,
              (unsigned)st.parts_sent, (unsigned)st.parts_skipped, (unsigned)st.parts_held,
              (unsigned)st.source_failures,

@@ -9,6 +9,11 @@
  * Whether a player accepts the stream cannot be tested on the board; that
  * is "./run.sh camera_streamer video-check", which decodes it with ffmpeg
  * on the computer.
+ *
+ * The compressed codec (h264e behind the pipeline) is tested here for what
+ * the board can tell: sizes, key pictures, counters, memory. That a
+ * decoder shows the right pictures is checked on a computer, by
+ * tools/h264e_check.py and tools/h264e_pipeline_check.py.
  */
 
 #include <stdlib.h>
@@ -585,6 +590,304 @@ TEST_CASE("video: no memory is lost by creating and destroying a pipeline", "[vi
     for (int i = 0; i < 5; i++) {
         video = video_pipeline_create(&cfg);
         TEST_ASSERT_NOT_NULL(video);
+        TEST_ASSERT_EQUAL(VIDEO_PICTURE, video_pipeline_step(video));
+        video_pipeline_destroy(video);
+    }
+    diag_get_heap(&after);
+    TEST_ASSERT_UINT32_WITHIN(64, before.free, after.free);
+    test_sink_free(sink);
+}
+
+/* ---- video_pipeline with the compressed codec -------------------------- */
+
+#define NAL_TYPE_SLICE      1       /* a picture that builds on the one before */
+#define NAL_TYPE_KEY_SLICE  5       /* a key picture */
+
+static uint32_t heap_free_now(void)
+{
+    diag_heap_t heap;
+    diag_get_heap(&heap);
+    return (uint32_t)heap.free;
+}
+
+/* One step that must give a picture: a single NAL unit of the kind that
+ * goes with `key`, of the size the sink was told. Returns the picture's
+ * length (the unit and the 4 bytes of its length). */
+static size_t coded_step(video_pipeline_t *video, test_sink_t *sink, bool key)
+{
+    size_t picture = 0;
+    TEST_ASSERT_EQUAL(VIDEO_PICTURE, video_pipeline_step(video));
+    TEST_ASSERT_EQUAL(key, sink->key);
+    TEST_ASSERT_FALSE(sink->size_wrong);
+    TEST_ASSERT_LESS_OR_EQUAL(sink->cap, sink->len);
+    TEST_ASSERT_EQUAL(1, walk_picture(sink, &picture));
+    TEST_ASSERT_EQUAL(be32(sink->unit + FMP4_FRAGMENT_HEAD - 8), 8 + picture);
+    TEST_ASSERT_EQUAL(key ? NAL_TYPE_KEY_SLICE : NAL_TYPE_SLICE, sink->unit[FMP4_FRAGMENT_HEAD + 4] & 0x1F);
+    return picture;
+}
+
+TEST_CASE("video: compressed pictures have the size the sink was told", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    video_stats_t stats;
+    size_t total = 0;
+
+    const video_config_t cfg = {
+        .src = &src.base, .sink = &sink->base, .skip = true, .key_interval = 6,
+        .codec = VIDEO_CODEC_H264, .qp = 30,
+    };
+    video_pipeline_t *video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    TEST_ASSERT_GREATER_THAN(400, sink->init_len);
+    TEST_ASSERT_EQUAL_MEMORY("ftyp", sink->init + 4, 4);
+
+    /* 1: the first picture is a key picture. */
+    coded_step(video, sink, true);
+    total += sink->len;
+
+    /* 2 to 4: the frame changes in ways that compress well, badly (noise), and not at all (all zero). */
+    src.spot = 30;
+    src.spot_value = 200;
+    coded_step(video, sink, false);
+    total += sink->len;
+    src.spot = -1;
+    coded_step(video, sink, false);
+    total += sink->len;
+    src.spot = 0;
+    src.fill = 0;
+    coded_step(video, sink, false);
+    total += sink->len;
+
+    /* 5: a new viewer needs a key picture, whatever changed. */
+    sink->ask_key = true;
+    coded_step(video, sink, true);
+    total += sink->len;
+
+    /* 6 to 10: pictures that build on it; 11: a key picture, because key_interval is 6. */
+    for (int i = 0; i < 5; i++) {
+        src.fill = (uint8_t)(40 * i);
+        coded_step(video, sink, false);
+        total += sink->len;
+    }
+    coded_step(video, sink, true);
+    total += sink->len;
+
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_EQUAL(11, sink->units);
+    TEST_ASSERT_EQUAL(11, stats.pictures);
+    TEST_ASSERT_EQUAL(3, stats.key_pictures);
+    TEST_ASSERT_EQUAL(3, sink->keys);
+    TEST_ASSERT_EQUAL(total, stats.bytes);
+    TEST_ASSERT_EQUAL(sink->len - FMP4_FRAGMENT_HEAD, stats.last_bytes);
+    TEST_ASSERT_EQUAL(VIDEO_CODEC_H264, stats.codec);
+    TEST_ASSERT_EQUAL(30, stats.last_qp);
+    /* Every macroblock of every picture was sent or left out. */
+    TEST_ASSERT_EQUAL(11 * MB_COLS * MB_ROWS, stats.parts_sent + stats.parts_skipped);
+    TEST_ASSERT_EQUAL(0, stats.source_failures);
+
+    video_pipeline_destroy(video);
+    test_sink_free(sink);
+}
+
+TEST_CASE("video: a still picture compresses to far less than the plain codec sends", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    video_stats_t stats, before;
+    h264_t h;
+
+    /* A picture of two flat areas. */
+    src.spot = 30;
+    src.spot_value = 200;
+    const video_config_t cfg = { .src = &src.base, .sink = &sink->base, .skip = true, .codec = VIDEO_CODEC_H264 };
+    video_pipeline_t *video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    TEST_ASSERT_TRUE(h264_init(&h, W, H));
+
+    /* The key picture: the plain codec's is 31 KB whatever it shows. */
+    size_t key = coded_step(video, sink, true);
+    TEST_ASSERT_LESS_THAN(h264_key_picture_size(&h) / 20, key);
+
+    /* The same frame again and again: soon nothing is sent at all. */
+    for (int i = 0; i < 4; i++) {
+        coded_step(video, sink, false);
+    }
+    video_pipeline_get_stats(video, &before);
+    size_t nothing = coded_step(video, sink, false);
+    TEST_ASSERT_LESS_THAN(32, nothing);
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_EQUAL(before.parts_sent, stats.parts_sent);
+    TEST_ASSERT_EQUAL(before.parts_skipped + MB_COLS * MB_ROWS, stats.parts_skipped);
+
+    /* Three macroblocks change: the plain codec would send their 3 * 384 samples. */
+    src.spot = 33;
+    size_t changed = coded_step(video, sink, false);
+    TEST_ASSERT_GREATER_THAN(nothing, changed);
+    TEST_ASSERT_LESS_THAN(3 * H264_MB_BYTES / 4, changed);
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_GREATER_OR_EQUAL(before.parts_sent + 3, stats.parts_sent);
+    TEST_ASSERT_EQUAL(7 * MB_COLS * MB_ROWS, stats.parts_sent + stats.parts_skipped);
+    TEST_ASSERT_EQUAL(0, stats.parts_held);
+
+    video_pipeline_destroy(video);
+    test_sink_free(sink);
+}
+
+TEST_CASE("video: a compressed picture never outgrows its buffer", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    video_stats_t stats;
+
+    /* Noise does not compress: no picture of it fits 600 bytes. */
+    src.spot = -1;
+    const video_config_t cfg = {
+        .src = &src.base, .sink = &sink->base, .skip = true, .codec = VIDEO_CODEC_H264, .picture_buffer = 600,
+    };
+    video_pipeline_t *video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    for (int i = 0; i < 4; i++) {
+        size_t picture = coded_step(video, sink, i == 0);
+        TEST_ASSERT_LESS_OR_EQUAL(600, picture);
+    }
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_GREATER_THAN(0, stats.parts_held);      /* written in their shortest form */
+    TEST_ASSERT_EQUAL(4 * MB_COLS * MB_ROWS, stats.parts_sent + stats.parts_skipped);
+    video_pipeline_destroy(video);
+
+    /* Settings that cannot work are refused, with a reason. */
+    video_config_t bad = cfg;
+    bad.qp = 5;
+    TEST_ASSERT_NULL(video_pipeline_create(&bad));
+    TEST_ASSERT_NOT_EQUAL(0, strlen(video_last_error()));
+    bad = cfg;
+    bad.codec = 7;
+    TEST_ASSERT_NULL(video_pipeline_create(&bad));
+    test_sink_free(sink);
+}
+
+TEST_CASE("video: compressed, a source that fails mid-frame still gives a complete picture", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    video_stats_t stats;
+
+    const video_config_t cfg = { .src = &src.base, .sink = &sink->base, .skip = true, .codec = VIDEO_CODEC_H264 };
+    video_pipeline_t *video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+
+    /* Nobody watching: no frame is taken. */
+    sink->nobody = true;
+    TEST_ASSERT_EQUAL(VIDEO_IDLE, video_pipeline_step(video));
+    TEST_ASSERT_EQUAL(0, src.frames);
+    sink->nobody = false;
+    coded_step(video, sink, true);
+    coded_step(video, sink, false);
+
+    /* The source stops after 48 lines: the rest of the picture is grey, and it is a whole picture. */
+    size_t picture = 0;
+    src.fail_at_line = 48;
+    TEST_ASSERT_EQUAL(VIDEO_NO_FRAME, video_pipeline_step(video));
+    TEST_ASSERT_EQUAL(3, sink->units);
+    TEST_ASSERT_FALSE(sink->key);
+    TEST_ASSERT_FALSE(sink->size_wrong);
+    TEST_ASSERT_EQUAL(1, walk_picture(sink, &picture));
+
+    /* The source works again: a key picture replaces the damaged one. */
+    src.fail_at_line = -1;
+    coded_step(video, sink, true);
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_EQUAL(1, stats.source_failures);
+    TEST_ASSERT_EQUAL(4, stats.pictures);
+    TEST_ASSERT_EQUAL(2, stats.key_pictures);
+
+    video_pipeline_destroy(video);
+    test_sink_free(sink);
+}
+
+TEST_CASE("video: the compressed codec keeps the last picture only where it has the memory", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    video_config_t cfg = { .src = &src.base, .sink = &sink->base, .skip = true, .codec = VIDEO_CODEC_H264 };
+
+    video_pipeline_t *video = video_pipeline_create(&cfg);      /* first use may allocate once for good */
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    video_pipeline_destroy(video);
+
+    /* 160 x 120: the last picture (31 KB) is within the 48000 bytes the
+     * encoder may take. With 16 lines of the source and the buffer for a
+     * picture that is about 46 KB. */
+    uint32_t before = heap_free_now();
+    video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    uint32_t taken = before - heap_free_now();
+    TEST_ASSERT_GREATER_THAN(40000, taken);
+    TEST_ASSERT_LESS_THAN(50000, taken);
+    coded_step(video, sink, true);
+    video_pipeline_destroy(video);
+    TEST_ASSERT_UINT32_WITHIN(64, before, heap_free_now());
+
+    /* Allowed less than that, the encoder works without the last picture: about 17 KB in all. */
+    cfg.encoder_memory = 20000;
+    video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    taken = before - heap_free_now();
+    TEST_ASSERT_GREATER_THAN(12000, taken);
+    TEST_ASSERT_LESS_THAN(20000, taken);
+    coded_step(video, sink, true);
+    coded_step(video, sink, false);
+    video_pipeline_destroy(video);
+
+    /* Allowed less than it needs even so: refused. */
+    cfg.encoder_memory = 1000;
+    TEST_ASSERT_NULL(video_pipeline_create(&cfg));
+    TEST_ASSERT_NOT_EQUAL(0, strlen(video_last_error()));
+    TEST_ASSERT_UINT32_WITHIN(64, before, heap_free_now());
+
+    /* 320 x 240: with the last picture the encoder would need 118 KB, so
+     * it works without: about 45 KB in all, most of it the buffer for a
+     * picture and the 16 lines of the source. */
+    frame_src_t *large = frame_src_synth(320, 240, 20);
+    TEST_ASSERT_NOT_NULL(large);
+    cfg.src = large;
+    cfg.encoder_memory = 0;
+    before = heap_free_now();
+    video = video_pipeline_create(&cfg);
+    TEST_ASSERT_NOT_NULL_MESSAGE(video, video_last_error());
+    taken = before - heap_free_now();
+    TEST_ASSERT_GREATER_THAN(35000, taken);
+    TEST_ASSERT_LESS_THAN(55000, taken);
+    coded_step(video, sink, true);
+    coded_step(video, sink, false);
+    coded_step(video, sink, false);
+    video_stats_t stats;
+    video_pipeline_get_stats(video, &stats);
+    TEST_ASSERT_EQUAL(3 * 20 * 15, stats.parts_sent + stats.parts_skipped);
+    TEST_ASSERT_GREATER_THAN(20 * 15, stats.parts_skipped);     /* the pattern is mostly still */
+    video_pipeline_destroy(video);
+    TEST_ASSERT_UINT32_WITHIN(64, before, heap_free_now());
+    large->close(large);
+    test_sink_free(sink);
+}
+
+TEST_CASE("video: no memory is lost by creating and destroying a compressing pipeline", "[video]")
+{
+    test_src_t src = test_source(100);
+    test_sink_t *sink = test_sink();
+    const video_config_t cfg = { .src = &src.base, .sink = &sink->base, .skip = true, .codec = VIDEO_CODEC_H264 };
+
+    video_pipeline_t *video = video_pipeline_create(&cfg);      /* first use may allocate once for good */
+    TEST_ASSERT_NOT_NULL(video);
+    video_pipeline_destroy(video);
+
+    diag_heap_t before, after;
+    diag_get_heap(&before);
+    for (int i = 0; i < 5; i++) {
+        video = video_pipeline_create(&cfg);
+        TEST_ASSERT_NOT_NULL(video);
+        TEST_ASSERT_EQUAL(VIDEO_PICTURE, video_pipeline_step(video));
         TEST_ASSERT_EQUAL(VIDEO_PICTURE, video_pipeline_step(video));
         video_pipeline_destroy(video);
     }
