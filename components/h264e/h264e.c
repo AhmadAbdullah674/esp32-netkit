@@ -311,7 +311,9 @@ struct h264e {
     h264e_config_t cfg;
     uint16_t mb_cols, mb_rows;
     uint8_t qp;                 /* of the picture being written, or of the next one */
-    uint8_t frame_num, idr_id;
+    uint8_t frame_num;
+    uint8_t idr_id;             /* idr_pic_id of the last key picture that was written whole ... */
+    uint8_t idr_now;            /* ... and of the one being written */
     bool started;               /* the decoder has a picture that the next one can build on */
     bool open;                  /* between h264e_begin() and h264e_end() */
     bool key;                   /* the picture being written is a key picture */
@@ -1705,8 +1707,9 @@ bool h264e_begin(h264e_t *e, bool key, uint8_t *out, size_t cap)
     e->key = key || !e->started;
     if (e->key) {
         e->frame_num = 0;
-        /* Two key pictures in a row must differ in this. */
-        e->idr_id = (e->idr_id == 1) ? 2 : 1;
+        /* Two key pictures in a row in the stream must differ in this. One
+         * that is lost on the way is not in the stream. */
+        e->idr_now = (e->idr_id == 1) ? 2 : 1;
     } else {
         e->frame_num = (e->frame_num + 1) & 15;
     }
@@ -1730,7 +1733,7 @@ bool h264e_begin(h264e_t *e, bool key, uint8_t *out, size_t cap)
     put_ue(b, 0);                               /* pic_parameter_set_id */
     put_bits(b, e->frame_num, 4);               /* frame_num */
     if (e->key) {
-        put_ue(b, e->idr_id);                   /* idr_pic_id */
+        put_ue(b, e->idr_now);                  /* idr_pic_id */
         put_bits(b, 0, 1);                      /* no_output_of_prior_pics_flag */
         put_bits(b, 0, 1);                      /* long_term_reference_flag */
     } else {
@@ -1786,6 +1789,9 @@ size_t h264e_end(h264e_t *e, h264e_picture_t *info)
         return 0;                   /* cannot happen: room for this was kept */
     }
     e->started = true;
+    if (e->key) {
+        e->idr_id = e->idr_now;
+    }
     if (info != NULL) {
         *info = e->pic;
     }
